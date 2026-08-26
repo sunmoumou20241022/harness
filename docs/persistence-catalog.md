@@ -710,6 +710,19 @@ Source: [`packages/core/session/src/types.ts:254`](../packages/core/session/src/
 
 Source: [`packages/subagent/subagent/src/descriptor.ts:37`](../packages/subagent/subagent/src/descriptor.ts)
 
+### `task/*`
+
+<a id="taskcontract--log-only"></a>
+
+#### `task/contract` — log-only
+
+```ts persistence-catalog
+/** Immutable first-direct-user task identity with its exact earlier inbox-splice join. */
+'task/contract': TaskContractEventData
+```
+
+Source: [`packages/context/task-contract/src/domain.ts:15`](../packages/context/task-contract/src/domain.ts)
+
 ### `team/*`
 
 <a id="teammember--log-only"></a>

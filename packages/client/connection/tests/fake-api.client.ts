@@ -3,7 +3,8 @@
 // deferred-controlled timing). Streams are hand pumps: pushMux/pushHost.
 import type {
   HostFrame, IApiClient, ModelSelection, MuxFrame,
-  RpcRequest, RpcResponse, SessionId, SessionModels, SessionSearchItem, SkillEntry, WorkspaceId,
+  RpcRequest, RpcResponse, SessionId, SessionModels, SessionSearchItem, SkillEntry,
+  EditableSkillDocument, EditableSkillEntry, WorkspaceId,
 } from '../src/client/api.ts'
 import { RpcId } from '../src/client/api.ts'
 
@@ -174,6 +175,19 @@ export class FakeApiClient implements IApiClient {
   // wire shapes so cases can program catalogs and skill lists without casts.
   onSkillList: (payload: unknown) => Promise<RpcResponse<{ skills: SkillEntry[] }>>
     = () => Promise.resolve(ok({ skills: [] }))
+  onSkillListEditable: (payload: unknown) => Promise<RpcResponse<{ skills: EditableSkillEntry[] }>>
+    = () => Promise.resolve(ok({ skills: [] }))
+  onSkillRead: (payload: { name: string }) => Promise<RpcResponse<EditableSkillDocument>>
+    = payload => Promise.resolve(ok({
+      name: payload.name, description: '', modelInvocable: true, userInvocable: true,
+      source: 'user-dsh', content: '', revision: 'fake:0',
+    }))
+  onSkillUpdate: (payload: { name: string; content: string; expectedRevision: string })
+  => Promise<RpcResponse<EditableSkillDocument>>
+    = payload => Promise.resolve(ok({
+      name: payload.name, description: '', modelInvocable: true, userInvocable: true,
+      source: 'user-dsh', content: payload.content, revision: payload.expectedRevision,
+    }))
 
 
   readonly agentPresets: IApiClient['agentPresets'] = {
@@ -194,6 +208,10 @@ export class FakeApiClient implements IApiClient {
 
   readonly skills: IApiClient['skills'] = {
     list: (payload: unknown) => this.record('skill.list', payload, this.onSkillList(payload)),
+    listEditable: (payload: unknown) => this.record('skill.listEditable', payload, this.onSkillListEditable(payload)),
+    read: (payload: { name: string }) => this.record('skill.read', payload, this.onSkillRead(payload)),
+    update: (payload: { name: string; content: string; expectedRevision: string }) =>
+      this.record('skill.update', payload, this.onSkillUpdate(payload)),
   }
 
   readonly goals: IApiClient['goals'] = {

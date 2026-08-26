@@ -48,7 +48,7 @@ describe('scoped-dispatch invariants', () => {
       'agent/created': [{ agent }],
       'agent/disposed': [{ agent }],
       'agent/status': [{ agent, status: 'idle' }],
-      'agent/inbox/inserted': [{ agent, message }],
+      'agent/inbox/inserted': [{ agent, message, inboxEventSeq: 0 }],
       'agent/inbox/claimed': [{ agent, message, turn: 1 }],
       'agent/inbox/discarded': [{ agent, message }],
       'agent/session-start': [{ agent, source: 'startup' }],

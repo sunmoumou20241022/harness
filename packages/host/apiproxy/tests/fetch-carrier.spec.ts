@@ -222,6 +222,15 @@ function fakeApi(overrides: Partial<{ muxFrames: MuxFrame[]; hostFrames: HostFra
       async list(request) {
         return { rpcId: request.rpcId, result: { ok: true, value: { skills: [{ name: 'commit-helper', description: 'Git commits', modelInvocable: true }] } } }
       },
+      async listEditable(request) {
+        return { rpcId: request.rpcId, result: { ok: false as const, error: { code: 'internal' as const, message: 'stub', details: {} } } }
+      },
+      async read(request) {
+        return { rpcId: request.rpcId, result: { ok: false as const, error: { code: 'internal' as const, message: 'stub', details: {} } } }
+      },
+      async update(request) {
+        return { rpcId: request.rpcId, result: { ok: false as const, error: { code: 'internal' as const, message: 'stub', details: {} } } }
+      },
     },
     goals: {
       async create(request) {

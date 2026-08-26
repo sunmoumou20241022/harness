@@ -1,0 +1,32 @@
+# Test-only composition: exercise task-contract through the real Loader/app path.
+- id: task-contract-mock-llm
+  name: './task-contract-mock-llm.ts'
+
+- id: subprocess
+  name: '@deepseek-ai/dsh-subprocess-local'
+
+- id: bash
+  name: '@deepseek-ai/dsh-bash-local'
+
+- id: task-contract
+  name: '@deepseek-ai/dsh-task-contract'
+
+- id: agent-spine
+  name: '@deepseek-ai/dsh-agent-spine-demo'
+  config:
+    agents:
+      - id: main
+        provider: task-contract-mock
+        model: task-contract-mock
+        cwd: !!js process.cwd()
+    persona: 'Test the task-contract plugin.'
+    workspaceContext: false
+
+- id: persistence
+  name: '@deepseek-ai/dsh-session-persistence-jsonl'
+  config:
+    root: './.sessions'
+    compression: 'none'
+
+- id: checkpoint-policy
+  name: '@deepseek-ai/dsh-session-checkpoint-policy'

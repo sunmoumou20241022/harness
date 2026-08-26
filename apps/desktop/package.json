@@ -1,0 +1,28 @@
+{
+  "name": "@deepseek-ai/dsh-desktop",
+  "productName": "Minke",
+  "version": "0.1.0-rc.8",
+  "description": "Minke desktop shell for DeepSeek Harness",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/deepseek-ai/deepseek-harness.git",
+    "directory": "apps/desktop"
+  },
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "main": ".vite/build/main.js",
+  "scripts": {
+    "build": "vite build --config vite.main.config.mts",
+    "package": "npm run build && node scripts/package.mjs",
+    "start": "npm run build && electron .",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@electron/asar": "3.4.1",
+    "@electron/packager": "18.4.4",
+    "electron": "43.4.0",
+    "typescript": "^6.0.3",
+    "vite": "^6.0.0"
+  }
+}

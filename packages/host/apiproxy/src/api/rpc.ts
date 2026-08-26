@@ -63,12 +63,15 @@ export interface RpcErrorDetailsMap {
    * read-only provider, or storage failure); the message is the seam's text.
    */
   'settings-rejected': { ns: string }
-  /**
-   * A settings write carried an `expectedRevision` the namespace has already
-   * moved past: another writer (tab, editor, or an external file edit) landed
-   * first. The details carry both revisions so a client can re-read and retry.
-   */
+  /** A settings write was based on a stale namespace revision. */
   'settings-conflict': { ns: string; expected: number; actual: number }
+  'skill-editor-unavailable': {}
+  /** No editable Skill with the requested name exists in the user roots. */
+  'skill-not-found': { name: string }
+  /** A Skill document failed validation or storage policy. */
+  'skill-rejected': { name: string }
+  /** A guarded Skill update observed a newer filesystem revision. */
+  'skill-conflict': { name: string; expected: string }
   /** A credential write was refused (read-only shadowing layer or storage failure); the message is the seam's own text. */
   'credential-rejected': { ref: string }
   /**

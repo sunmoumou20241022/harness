@@ -13,8 +13,8 @@ type InboxState = Record<InboxTarget, UserMessage[]>
 
 /** Live notifications committed by inbox mutations. */
 export interface InboxNotifications {
-  /** Publish one inserted message. */
-  inserted(message: UserMessage): void
+  /** Publish one inserted message and its committed inbox splice sequence. */
+  inserted(message: UserMessage, inboxEventSeq: number): void
   /** Publish one discarded message. */
   discarded(message: UserMessage): void
   /** Publish one claimed message inside its owning turn. */
@@ -188,7 +188,7 @@ export class Inbox {
     if (discardRemoved) {
       for (const message of removed) this.notifications.discarded(message)
     }
-    for (const message of event.data.inserted) this.notifications.inserted(message)
+    for (const message of event.data.inserted) this.notifications.inserted(message, event.seq)
     return removed
   }
 

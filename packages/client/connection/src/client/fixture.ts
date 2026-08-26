@@ -34,7 +34,7 @@ import { deriveEventMessage, foldSurface } from '@deepseek-ai/dsh-session/surfac
 import type {
   ApiProxy, ClientRequest, ClientResponse, HistoryEntry, HostFrame, MuxFrame, RpcReceipt,
   ModelProviderGroup, ModelSelection, RpcRequest, RpcResponse, RpcResult, ServerRequest, ServerResponse, SessionSummary,
-  ToolCallView, ToolEventView, ToolResultView, WorkspaceId, WorkspaceView,
+  ToolCallView, ToolEventView, ToolResultView, WorkspaceId, WorkspaceView, EditableSkillEntry,
 } from './api.ts'
 import type { RequestPayload, ResponseValue, RpcMethodMap } from '@deepseek-ai/dsh-host-apiproxy/api'
 import { AbstractApiClient, RpcId, SESSION_SEARCH_RESULT_LIMIT } from './api.ts'
@@ -1555,6 +1555,31 @@ function createFixtureWorld(options: FixtureOptions): FixtureWorld {
     ['my-agent', { trust: 'user', content: "- id: tool-read\n  name: '@deepseek-ai/dsh-tool-read'\n" }],
   ])
   let fixtureDefaultPreset = 'standard'
+  const fixtureSkills = new Map<string, { entry: EditableSkillEntry; content: string; revision: number }>([
+    ['fixture-editor', {
+      entry: {
+        name: 'fixture-editor',
+        description: 'fixture 可编辑技能样本',
+        whenToUse: '用于设置页编辑器验收',
+        modelInvocable: true,
+        userInvocable: true,
+        source: 'user-dsh',
+      },
+      content: '# Fixture editor\n\nEdit this document in Settings → Skills.\n',
+      revision: 1,
+    }],
+    ['fixture-compatible', {
+      entry: {
+        name: 'fixture-compatible',
+        description: '兼容用户技能样本',
+        modelInvocable: false,
+        userInvocable: true,
+        source: 'user-agents',
+      },
+      content: '# Compatible fixture skill\n\nThis document is user-invocable only.\n',
+      revision: 1,
+    }],
+  ])
   const nextTurn = new Map<SessionId, number>([[sid('fx-alpha'), 75]])
   let nextSession = 1
   let nextRpc = 1
@@ -2882,6 +2907,49 @@ function createFixtureWorld(options: FixtureOptions): FixtureWorld {
           ],
         })
       },
+      listEditable: request => ok(request, {
+        skills: [...fixtureSkills.values()].map(skill => skill.entry),
+      }),
+      read: (request) => {
+        const skill = fixtureSkills.get(request.payload.name)
+        if (skill === undefined) {
+          return err(request, {
+            code: 'skill-not-found',
+            message: `skill "${request.payload.name}" was not found`,
+            details: { name: request.payload.name },
+          })
+        }
+        return ok(request, {
+          ...skill.entry,
+          content: skill.content,
+          revision: `fixture:${skill.revision}`,
+        })
+      },
+      update: (request) => {
+        const skill = fixtureSkills.get(request.payload.name)
+        if (skill === undefined) {
+          return err(request, {
+            code: 'skill-not-found',
+            message: `skill "${request.payload.name}" was not found`,
+            details: { name: request.payload.name },
+          })
+        }
+        const expected = `fixture:${skill.revision}`
+        if (request.payload.expectedRevision !== expected) {
+          return err(request, {
+            code: 'skill-conflict',
+            message: `skill "${request.payload.name}" changed while it was open`,
+            details: { name: request.payload.name, expected: request.payload.expectedRevision },
+          })
+        }
+        skill.content = request.payload.content
+        skill.revision += 1
+        return ok(request, {
+          ...skill.entry,
+          content: skill.content,
+          revision: `fixture:${skill.revision}`,
+        })
+      },
     },
     goals: {
       // Compatibility face only: old API Proxy payloads and acknowledgements
@@ -3204,6 +3272,9 @@ export class FixtureApiClient extends AbstractApiClient {
       case 'workspace.insertSessionBefore': return this.api.workspace.insertSessionBefore(request)
       case 'workspace.archiveSession': return this.api.workspace.archiveSession(request)
       case 'skill.list': return this.api.skills.list(request)
+      case 'skill.listEditable': return this.api.skills.listEditable(request, signal)
+      case 'skill.read': return this.api.skills.read(request, signal)
+      case 'skill.update': return this.api.skills.update(request, signal)
       case 'agentPreset.list': return this.api.agentPresets.list(request)
       case 'agentPreset.select': return this.api.agentPresets.select(request)
       case 'agentPreset.read': return this.api.agentPresets.read(request)

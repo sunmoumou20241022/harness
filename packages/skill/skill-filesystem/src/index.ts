@@ -18,6 +18,7 @@ import chokidar from 'chokidar'
 import z from '@deepseek-ai/schemastery'
 import type Schema from '@deepseek-ai/schemastery'
 import { parse as parseYaml } from 'yaml'
+import { FsVersion } from '@deepseek-ai/dsh-fs'
 import type { FileSystem, FsDirEntry, FsTarget } from '@deepseek-ai/dsh-fs'
 import { canonicalizeWatchPath, resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import {
@@ -25,6 +26,9 @@ import {
   isSkillName,
   type SkillCandidate,
   type SkillDefinition,
+  type EditableSkillDocument,
+  type EditableSkillSummary,
+  type SkillEditor,
   type SkillInvocationPolicy,
   type SkillLookupOptions,
   type SkillProvider,
@@ -126,6 +130,16 @@ interface ResolvedWatchConfig {
   followSymlinks: boolean
 }
 
+interface EditableRoot extends Omit<SkillRoot, 'source'> {
+  source: 'user-dsh' | 'user-agents'
+}
+
+interface EditableCandidate {
+  candidate: SkillCandidate
+  path: string
+  root: EditableRoot
+}
+
 /** Register the local filesystem skill provider on `ctx.skills`. */
 export function apply(ctx: Context, config: Config = {}): void {
   let provider!: FileSystemSkillProvider
@@ -133,6 +147,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     provider = new FileSystemSkillProvider(ctx, control, config)
     return provider
   })
+  ctx.provide('skillEditor', provider)
   ctx.effect(function* () {
     yield async () => { await provider.dispose() }
   }, 'skill-filesystem watcher')
@@ -143,7 +158,7 @@ export function apply(ctx: Context, config: Config = {}): void {
 }
 
 /** Provider that maps local project/user skill roots into `ctx.skills`. */
-export class FileSystemSkillProvider implements SkillProvider {
+export class FileSystemSkillProvider implements SkillProvider, SkillEditor {
   readonly name: string
   private readonly includeDefaultRoots: boolean
   private readonly dshHome: string
@@ -151,6 +166,7 @@ export class FileSystemSkillProvider implements SkillProvider {
   private readonly customSkillDirs: string[]
   private readonly watchManager: SkillWatchManager
   private readonly bundledSkillDir: string | undefined
+  private readonly invalidate: () => void
   private disposal: Promise<void> | undefined
 
   constructor(
@@ -163,6 +179,7 @@ export class FileSystemSkillProvider implements SkillProvider {
     this.dshHome = resolveDshHome(config.dshHome)
     this.agentsHome = resolve(config.agentsHome ?? process.env.DSH_AGENTS_HOME ?? join(homedir(), '.agents'))
     this.customSkillDirs = (config.customSkillDirs ?? []).map(root => resolve(root))
+    this.invalidate = control.invalidate
     this.watchManager = new SkillWatchManager(ctx, control.invalidate, resolveWatchConfig(config))
     control.signal.addEventListener('abort', () => { void this.dispose() }, { once: true })
     // The environment bundled root is a default root: an isolated provider
@@ -222,6 +239,71 @@ export class FileSystemSkillProvider implements SkillProvider {
   }
 
   /**
+   * List valid Skill documents from the two writable user roots.
+   * @param options - lookup options; the cwd is accepted for seam symmetry but does not select a project root.
+   * @returns editable user-owned Skill summaries.
+   */
+  async listEditable(options: SkillLookupOptions = {}): Promise<readonly EditableSkillSummary[]> {
+    const candidates = await this.editableCandidates(options)
+    return candidates.map(({ candidate, root }) => editableSummary(candidate, root.source))
+  }
+
+  /**
+   * Read one user-owned Skill document and its current filesystem revision.
+   * @param name - kebab-case Skill name.
+   * @param options - lookup options and cancellation signal.
+   * @returns the complete Markdown document, or `undefined` when no user copy exists.
+   */
+  async read(name: string, options: SkillLookupOptions = {}): Promise<EditableSkillDocument | undefined> {
+    if (!isSkillName(name)) return undefined
+    const match = (await this.editableCandidates(options)).find(entry => entry.candidate.name === name)
+    if (match === undefined) return undefined
+    const file = await this.readEditableFile(match.root.path, match.path, options.signal)
+    if (file === undefined) return undefined
+    const parsed = parseSkillContent(file.content, match.path)
+    if (parsed === undefined || parsed.name !== name) return undefined
+    return editableDocument(parsed, file.content, file.info.version, match.root.source)
+  }
+
+  /**
+   * Replace one user-owned Skill document under an opaque filesystem revision guard.
+   * @param name - kebab-case Skill name.
+   * @param content - complete Markdown source including YAML frontmatter.
+   * @param expectedRevision - revision returned by `read()`.
+   * @param options - lookup options and cancellation signal.
+   * @returns the committed document and its new revision.
+   */
+  async update(
+    name: string,
+    content: string,
+    expectedRevision: string,
+    options: SkillLookupOptions = {},
+  ): Promise<EditableSkillDocument> {
+    if (!isSkillName(name)) throw new Error(`invalid skill name "${name}"`)
+    const match = (await this.editableCandidates(options)).find(entry => entry.candidate.name === name)
+    if (match === undefined) throw new Error(`skill "${name}" is not editable`)
+    const parsed = parseSkillContent(content, match.path)
+    if (parsed === undefined) throw new Error(`skill "${name}" has invalid Markdown frontmatter`)
+    if (parsed.name !== name) throw new Error(`skill document name "${parsed.name}" does not match "${name}"`)
+    if (await this.safeEditablePath(match.root.path, match.path, options.signal) === undefined) {
+      throw new Error(`skill "${name}" is not a safe user-owned file`)
+    }
+    const fs = this.requiredFileSystem()
+    const target = await fs.resolve(
+      match.path,
+      options.signal === undefined ? undefined : { signal: options.signal },
+    )
+    const outcome = await fs.writeText(
+      target,
+      content,
+      { kind: 'replaceIfVersion', version: FsVersion(expectedRevision) },
+      options.signal,
+    )
+    this.invalidate()
+    return editableDocument(parsed, content, outcome.version, match.root.source)
+  }
+
+  /**
    * Invalidate this provider synchronously after a first-party filesystem mutation.
    * @param path - host display path observed after a model-facing write or edit.
    */
@@ -236,6 +318,93 @@ export class FileSystemSkillProvider implements SkillProvider {
   dispose(): Promise<void> {
     this.disposal ??= this.watchManager.dispose()
     return this.disposal
+  }
+
+  private async editableCandidates(options: SkillLookupOptions): Promise<EditableCandidate[]> {
+    const candidates: EditableCandidate[] = []
+    for (const root of this.editableRoots()) {
+      const entries = await listSkillRootEntries(root, this.ctx)
+      for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+        const locator = entry.type === 'directory'
+          ? { path: join(entry.path, 'SKILL.md'), directory: entry.path }
+          : entry.type === 'file' && entry.name.endsWith('.md')
+            ? { path: entry.path, directory: root.path }
+            : undefined
+        if (locator === undefined || root.skipSystem === true && entry.name === '.system') continue
+        const safePath = await this.safeEditablePath(root.path, locator.path, options.signal)
+        if (safePath === undefined) continue
+        const parsed = await parseSkillFile(locator.path, this.ctx, options.signal)
+        if (parsed === undefined) continue
+        candidates.push({
+          candidate: {
+            name: parsed.name,
+            description: parsed.description,
+            ...parsed.whenToUse !== undefined ? { whenToUse: parsed.whenToUse } : {},
+            invocation: parsed.invocation,
+            source: root.source,
+            provider: this.name,
+            rank: root.rank,
+            locator,
+            resourceBase: { kind: 'directory', path: locator.directory },
+            path: locator.path,
+            ...parsed.metadata !== undefined ? { metadata: parsed.metadata } : {},
+          },
+          path: safePath,
+          root,
+        })
+      }
+    }
+    candidates.sort((left, right) => left.root.rank - right.root.rank || left.candidate.name.localeCompare(right.candidate.name))
+    const unique = new Map<string, EditableCandidate>()
+    for (const candidate of candidates) unique.set(candidate.candidate.name, candidate)
+    return [...unique.values()]
+  }
+
+  private editableRoots(): EditableRoot[] {
+    if (!this.includeDefaultRoots) return []
+    return [
+      { path: join(this.dshHome, 'skills'), source: 'user-dsh', rank: USER_DSH_RANK, skipSystem: true },
+      { path: join(this.agentsHome, 'skills'), source: 'user-agents', rank: USER_AGENTS_RANK },
+    ]
+  }
+
+  private async safeEditablePath(root: string, path: string, signal?: AbortSignal): Promise<string | undefined> {
+    const segments = containedSegments(root, path)
+    if (segments === undefined || segments.length === 0 || segments.length > 2) return undefined
+    const fs = this.requiredFileSystem()
+    const rootInfo = await fs.lstat(root, undefined, signal)
+    if (rootInfo === undefined || rootInfo.type !== 'directory') return undefined
+    let current = root
+    for (const [index, segment] of segments.entries()) {
+      current = join(current, segment)
+      const info = await fs.lstat(current, undefined, signal)
+      if (info === undefined || info.type === 'symlink') return undefined
+      const final = index === segments.length - 1
+      if (final ? info.type !== 'file' : info.type !== 'directory') return undefined
+    }
+    return path
+  }
+
+  private async readEditableFile(
+    root: string,
+    path: string,
+    signal?: AbortSignal,
+  ): Promise<{ content: string; info: { version: FsVersion; type: 'file' | 'directory' | 'other' } } | undefined> {
+    if (await this.safeEditablePath(root, path, signal) === undefined) return undefined
+    const fs = this.requiredFileSystem()
+    const target = await fs.resolve(
+      path,
+      signal === undefined ? undefined : { signal },
+    )
+    const info = await fs.stat(target, signal)
+    if (info === undefined || info.type !== 'file') return undefined
+    return { content: await fs.readText(target, signal), info }
+  }
+
+  private requiredFileSystem(): FileSystem {
+    const fs = optionalFileSystem(this.ctx)
+    if (fs === undefined) throw new Error('skill editor requires a filesystem service')
+    return fs
   }
 
   private async roots(cwd: string | undefined): Promise<SkillRoot[]> {
@@ -793,44 +962,62 @@ async function listSkillRootEntriesFromNode(root: SkillRoot, ctx: Context): Prom
 async function parseSkillFile(path: string, ctx: Context, signal?: AbortSignal, trustedHost = false): Promise<ParsedSkill | undefined> {
   const raw = await readSkillText(ctx, path, signal, trustedHost)
   signal?.throwIfAborted()
-  if (raw === undefined) {
-    return undefined
-  }
-  let parsed
+  if (raw === undefined) return undefined
   try {
-    parsed = parseFrontmatter(raw)
+    const parsed = parseSkillContent(raw, path)
+    if (parsed === undefined) {
+      ctx.logger.warn(`skill file ${path} ignored: missing or invalid YAML frontmatter`)
+    }
+    return parsed
   } catch (error) {
     ctx.logger.warn(`skill file ${path} ignored: invalid YAML frontmatter: ${errorMessage(error)}`)
     return undefined
   }
-  if (!parsed) {
-    ctx.logger.warn(`skill file ${path} ignored: missing YAML frontmatter`)
-    return undefined
-  }
+}
+
+function parseSkillContent(raw: string, path: string): ParsedSkill | undefined {
+  const parsed = parseFrontmatter(raw)
+  if (parsed === undefined) return undefined
   const name = stringField(parsed.data, 'name')
   const description = stringField(parsed.data, 'description')
   if (name === undefined || description === undefined) {
-    ctx.logger.warn(`skill file ${path} ignored: frontmatter requires name and description`)
-    return undefined
+    throw new Error(`skill file ${path} frontmatter requires name and description`)
   }
-  if (!isSkillName(name)) {
-    ctx.logger.warn(`skill file ${path} ignored: invalid skill name "${name}"`)
-    return undefined
-  }
-  let invocation
-  try {
-    invocation = parseInvocationPolicy(parsed.data)
-  } catch (error) {
-    ctx.logger.warn(`skill file ${path} ignored: invalid invocation frontmatter: ${errorMessage(error)}`)
-    return undefined
-  }
+  if (!isSkillName(name)) throw new Error(`skill file ${path} has invalid skill name "${name}"`)
   return {
     name,
     description,
     ...optionalString(parsed.data, 'whenToUse'),
-    invocation,
+    invocation: parseInvocationPolicy(parsed.data),
     ...optionalMetadata(parsed.data),
     content: parsed.body.trim(),
+  }
+}
+
+function editableSummary(candidate: SkillCandidate, source: 'user-dsh' | 'user-agents'): EditableSkillSummary {
+  return {
+    name: candidate.name,
+    description: candidate.description,
+    ...candidate.whenToUse !== undefined ? { whenToUse: candidate.whenToUse } : {},
+    invocation: candidate.invocation,
+    source,
+  }
+}
+
+function editableDocument(
+  parsed: ParsedSkill,
+  content: string,
+  version: FsVersion,
+  source: 'user-dsh' | 'user-agents',
+): EditableSkillDocument {
+  return {
+    name: parsed.name,
+    description: parsed.description,
+    ...parsed.whenToUse !== undefined ? { whenToUse: parsed.whenToUse } : {},
+    invocation: parsed.invocation,
+    source,
+    content,
+    revision: String(version),
   }
 }
 

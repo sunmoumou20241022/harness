@@ -92,6 +92,44 @@ export interface SkillDefinition extends SkillSummary {
   readonly metadata?: Readonly<Record<string, unknown>>
 }
 
+/** A user-owned Skill file exposed to configuration surfaces. */
+export interface EditableSkillSummary {
+  /** Kebab-case identifier used to address the Skill. */
+  readonly name: string
+  /** Frontmatter description. */
+  readonly description: string
+  /** Optional routing guidance from frontmatter. */
+  readonly whenToUse?: string
+  /** Invocation controls currently stored in frontmatter. */
+  readonly invocation: SkillInvocationPolicy
+  /** User root containing the editable file. */
+  readonly source: 'user-dsh' | 'user-agents'
+}
+
+/** Full user-owned Skill document with an opaque filesystem revision. */
+export interface EditableSkillDocument extends EditableSkillSummary {
+  /** Complete Markdown source, including YAML frontmatter. */
+  readonly content: string
+  /** Opaque version token required by `update()`. */
+  readonly revision: string
+}
+
+/** Read/write capability for user-owned Skill documents. */
+export interface SkillEditor {
+  /** List valid documents in the provider's writable user roots. */
+  readonly listEditable: (options?: SkillLookupOptions) => Promise<readonly EditableSkillSummary[]>
+  /** Read one document by Skill name; paths are provider-owned and never client supplied. */
+  readonly read: (name: string, options?: SkillLookupOptions) => Promise<EditableSkillDocument | undefined>
+  /** Replace one document only when its revision still matches the caller's read. */
+  readonly update: (name: string, content: string, expectedRevision: string, options?: SkillLookupOptions) => Promise<EditableSkillDocument>
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    skillEditor: SkillEditor
+  }
+}
+
 /** Runtime skill contribution accepted by `ctx.skills.register()`. */
 export type SkillRegistration = Omit<SkillDefinition, 'invocation' | 'provider'> & {
   /** Invocation controls; omission permits both model and user surfaces. */

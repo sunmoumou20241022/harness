@@ -10,7 +10,8 @@ A failed `skill.list` throws from `candidates`, which the slash shell logs and f
 
 The `/client` exports are the plugin body (`apply`/`inject`) only; the source object is internal to the registration effect.
 
-## Skill tool row
+The browser plugin also contributes a `Skills` section to Settings. The page lists editable user-root documents without exposing filesystem paths, supports local search by name/description/use guidance and source filters, and shows invocation access plus frontmatter metadata beside the editor. User documents save with an opaque revision; conflicts retain the draft and report the host error.
+
 
 The browser plugin also registers the `skill` wire name in `ui-tool`'s keyed `tool.call.toolview` slot. A collapsed row renders the 14-pixel skill document-and-sparkle glyph, `Skill` title, separator, and requested skill name with the same neutral hierarchy as the Bash row; running calls carry the transcript shimmer, failures replace the name with the first error line, and interrupted calls use the warning state. A settled row expands as one whole-row disclosure into a bounded `Instructions` card containing the exact durable tool output, with the standard trajectory `Inspect` affordance when available. The row derives its name, lifecycle, and body only from the frozen call/result slice supplied by `ui-tool`, never from the current catalog, so replay remains stable when installed skills or their descriptions change.
 

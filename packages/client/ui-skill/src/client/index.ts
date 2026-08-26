@@ -35,6 +35,9 @@ import type { ClientContext, ISessions } from '@deepseek-ai/dsh-client-runtime/c
 import type { InputTriggerServiceContract, InputTriggerSource } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 // Type-only: pulls the locale plugin's Context merge (ctx.locale).
 import type {} from '@deepseek-ai/dsh-client-locale/client'
+// Type-only: pulls the settings section slot declaration into this plugin.
+import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
+import { SkillEditorSection } from './SkillEditorSection.tsx'
 import { SkillRow } from './SkillRow.tsx'
 import { en, NS, zh, type SkillKey } from './locales.ts'
 
@@ -54,7 +57,9 @@ interface CatalogFetch {
 }
 
 /** Required services: reference source faces plus the tool-row and locale registries. */
-export const inject = ['inputTriggers', 'connection', 'sessions', 'slots', 'locale', 'remote']
+export const inject = [
+  'inputTriggers', 'connection', 'sessions', 'slots', 'locale', 'remote',
+]
 
 /**
  * Client plugin body: register the '/' source, dictionaries, and keyed tool row.
@@ -176,6 +181,15 @@ export function apply(ctx: ClientContext): void {
       return { text: `/${candidate.name} ` }
     },
   }
+  ctx.slots.inject('settings.section', () => ctx.slots.register({
+    name: 'settings.section',
+    id: 'skills',
+    order: 20,
+    label: () => t('editor.nav'),
+    locale: NS,
+    inject: () => ({ api: { skills }, t }),
+  }, SkillEditorSection))
+
   const inputTriggers = ctx.get('inputTriggers') as InputTriggerServiceContract
   // A preset decides which skill providers an agent reads, so a switched
   // session's cached catalog belongs to the composition it no longer runs.

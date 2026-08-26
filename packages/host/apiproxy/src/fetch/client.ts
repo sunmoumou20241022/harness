@@ -40,7 +40,12 @@ import {
   workspaceListValueSchema,
   workspaceRenameValueSchema,
 } from '../api/workspace.schema.ts'
-import { skillListValueSchema } from '../api/skills.schema.ts'
+import {
+  skillListEditableValueSchema,
+  skillListValueSchema,
+  skillReadValueSchema,
+  skillUpdateValueSchema,
+} from '../api/skills.schema.ts'
 import {
   agentPresetCopyValueSchema, agentPresetListValueSchema, agentPresetOpenDocumentValueSchema,
   agentPresetReadValueSchema, agentPresetRemoveValueSchema, agentPresetSelectValueSchema,
@@ -123,6 +128,9 @@ export interface IApiClient {
   }
   skills: {
     list(payload: RequestPayload<'skill.list'>, signal?: AbortSignal): Promise<RpcResponse<ResponseValue<'skill.list'>>>
+    listEditable(payload: RequestPayload<'skill.listEditable'>, signal?: AbortSignal): Promise<RpcResponse<ResponseValue<'skill.listEditable'>>>
+    read(payload: RequestPayload<'skill.read'>, signal?: AbortSignal): Promise<RpcResponse<ResponseValue<'skill.read'>>>
+    update(payload: RequestPayload<'skill.update'>, signal?: AbortSignal): Promise<RpcResponse<ResponseValue<'skill.update'>>>
   }
   agentPresets: {
     list(payload: RequestPayload<'agentPreset.list'>, signal?: AbortSignal): Promise<RpcResponse<ResponseValue<'agentPreset.list'>>>
@@ -199,6 +207,9 @@ const UNARY_VALUE_SCHEMAS: { [K in keyof RpcMethodMap]: z.ZodType<Wire<ResponseV
   'workspace.insertSessionBefore': workspaceInsertSessionBeforeValueSchema,
   'workspace.archiveSession': workspaceArchiveSessionValueSchema,
   'skill.list': skillListValueSchema,
+  'skill.listEditable': skillListEditableValueSchema,
+  'skill.read': skillReadValueSchema,
+  'skill.update': skillUpdateValueSchema,
   'agentPreset.list': agentPresetListValueSchema,
   'agentPreset.select': agentPresetSelectValueSchema,
   'agentPreset.read': agentPresetReadValueSchema,
@@ -455,6 +466,9 @@ export abstract class AbstractApiClient implements IApiClient {
 
   readonly skills: IApiClient['skills'] = {
     list: (payload, signal) => this.callUnary('skill.list', payload, signal),
+    listEditable: (payload, signal) => this.callUnary('skill.listEditable', payload, signal),
+    read: (payload, signal) => this.callUnary('skill.read', payload, signal),
+    update: (payload, signal) => this.callUnary('skill.update', payload, signal),
   }
 
   // Annotated like every sibling, and load-bearing rather than cosmetic:

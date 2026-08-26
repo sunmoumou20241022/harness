@@ -234,6 +234,9 @@
       config:
         maxBytes: 65536
 
+    - id: task-contract
+      name: '@deepseek-ai/dsh-task-contract'
+
     - id: skill
       name: '@deepseek-ai/dsh-skill'
 

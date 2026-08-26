@@ -164,6 +164,32 @@ describe('createFixtureApi commands/skills', () => {
     const missingSession = await api.skills.list(req({ sessionId: sid('fx-nope') }))
     expect(missingSession.result).toMatchObject({ ok: false, error: { code: 'session-not-found' } })
   })
+  it('lists, reads, and revision-guards editable Skill documents', async () => {
+    const api = createFixtureApi()
+    const listed = await api.skills.listEditable(req({}), new AbortController().signal)
+    if (!listed.result.ok) throw new Error('editable Skill listing failed')
+    const name = listed.result.value.skills[0]?.name
+    if (name === undefined) throw new Error('fixture has no editable Skill')
+
+    const read = await api.skills.read(req({ name }), new AbortController().signal)
+    if (!read.result.ok) throw new Error('editable Skill read failed')
+    const nextContent = `${read.result.value.content}\nUpdated.`
+    const updated = await api.skills.update(req({
+      name,
+      content: nextContent,
+      expectedRevision: read.result.value.revision,
+    }), new AbortController().signal)
+    if (!updated.result.ok) throw new Error('editable Skill update failed')
+    expect(updated.result.value.content).toBe(nextContent)
+    expect(updated.result.value.revision).not.toBe(read.result.value.revision)
+
+    const stale = await api.skills.update(req({
+      name,
+      content: 'stale',
+      expectedRevision: read.result.value.revision,
+    }), new AbortController().signal)
+    expect(stale.result).toMatchObject({ ok: false, error: { code: 'skill-conflict' } })
+  })
 })
 
 describe('FixtureApiClient command/skill dispatch', () => {

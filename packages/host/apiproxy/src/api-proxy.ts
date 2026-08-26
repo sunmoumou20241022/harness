@@ -36,8 +36,8 @@ import {
 import type { PresetBearingSession } from '@deepseek-ai/dsh-agent-presets'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {
-  ApiProxy, ConfigurableProviderView, CredentialView, GoalRef, HistoryEntry, HostFrame,
-  ModelCatalogFailure, ModelProviderGroup,
+  ApiProxy, ConfigurableProviderView, CredentialView, GoalRef, HistoryEntry, HostFrame, EditableSkillDocument,
+  EditableSkillEntry, ModelCatalogFailure, ModelProviderGroup,
   ModelReasoning, MuxFrame, PromptContentPart, QuestionResponsePayload, SessionListMetadata, SessionProjectionsBlock, SessionSearchItem,
   QueuedInboxItem, SessionSummary, SettingsNamespaceView, SubagentAddress, JobView, ToolEventView,
   WorkspaceId, WorkspaceView,
@@ -1811,6 +1811,68 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
     return { agent }
   }
 
+  /** Missing-service report shared by the Skill editor domain. */
+  function skillEditorAbsent(): RpcError {
+    return {
+      code: 'skill-editor-unavailable',
+      message: 'Skill editing is unavailable: this deployment does not mount a user-root Skill editor',
+      details: {},
+    }
+  }
+
+  /** Project the provider-owned Skill editor document without exposing its path. */
+  function skillDocumentView(document: import('@deepseek-ai/dsh-skill').EditableSkillDocument): EditableSkillDocument {
+    return {
+      name: document.name,
+      description: document.description,
+      ...document.whenToUse === undefined ? {} : { whenToUse: document.whenToUse },
+      modelInvocable: document.invocation.modelInvocable,
+      userInvocable: document.invocation.userInvocable,
+      source: document.source,
+      content: document.content,
+      revision: document.revision,
+    }
+  }
+
+  /** Project one provider-owned editable Skill summary without exposing its path. */
+  function skillEntryView(entry: import('@deepseek-ai/dsh-skill').EditableSkillSummary): EditableSkillEntry {
+    return {
+      name: entry.name,
+      description: entry.description,
+      ...entry.whenToUse === undefined ? {} : { whenToUse: entry.whenToUse },
+      modelInvocable: entry.invocation.modelInvocable,
+      userInvocable: entry.invocation.userInvocable,
+      source: entry.source,
+    }
+  }
+
+  /** Map a user-root Skill editor failure to a stable wire error. */
+  function skillEditorFailure<T>(
+    request: RpcRequest<unknown>, name: string, error: unknown, signal: AbortSignal,
+  ): RpcResponse<T> {
+    if (isAborted(signal)) {
+      return err(request, { code: 'cancelled', message: 'Skill editor operation was aborted', details: {} })
+    }
+    const code = typeof error === 'object' && error !== null && 'code' in error
+      ? (error as { code?: unknown }).code
+      : undefined
+    if (code === 'FS_STALE_VERSION') {
+      return err(request, {
+        code: 'skill-conflict',
+        message: error instanceof Error ? error.message : 'Skill changed since it was read',
+        details: { name, expected: request.payload && typeof request.payload === 'object' && 'expectedRevision' in request.payload && typeof request.payload.expectedRevision === 'string' ? request.payload.expectedRevision : '' },
+      })
+    }
+    if (error instanceof Error && error.message.endsWith(' is not editable')) {
+      return err(request, { code: 'skill-not-found', message: error.message, details: { name } })
+    }
+    return err(request, {
+      code: 'skill-rejected',
+      message: error instanceof Error ? error.message : String(error),
+      details: { name },
+    })
+  }
+
   /** Missing-service report shared by the settings domain (skills-domain stance). */
   function settingsAbsent(): RpcError {
     return { code: 'internal', message: 'settings service is absent: this deployment does not mount a settings provider (e.g. @deepseek-ai/dsh-settings-file) in its composition', details: {} }
@@ -3170,6 +3232,51 @@ export function createApiProxy(ctx: Context, defaults: ApiProxyDefaults): ApiPro
           })
         } catch (error: unknown) {
           return err(request, { code: 'internal', message: `skill listing failed: ${String(error)}`, details: {} })
+        }
+      },
+
+      async listEditable(request, signal) {
+        const editor = ctx.get('skillEditor')
+        if (editor === undefined) return err(request, skillEditorAbsent())
+        try {
+          const skills = await editor.listEditable({ signal })
+          return ok(request, { skills: skills.map(skillEntryView) })
+        } catch (error: unknown) {
+          if (isAborted(signal)) {
+            return err(request, { code: 'cancelled', message: 'Skill editor listing was aborted', details: {} })
+          }
+          return err(request, { code: 'internal', message: `Skill editor listing failed: ${String(error)}`, details: {} })
+        }
+      },
+
+      async read(request, signal) {
+        const { name } = request.payload
+        const editor = ctx.get('skillEditor')
+        if (editor === undefined) return err(request, skillEditorAbsent())
+        try {
+          const document = await editor.read(name, { signal })
+          if (document === undefined) {
+            return err(request, {
+              code: 'skill-not-found',
+              message: `Skill "${name}" is not editable or does not exist`,
+              details: { name },
+            })
+          }
+          return ok(request, skillDocumentView(document))
+        } catch (error: unknown) {
+          return skillEditorFailure(request, name, error, signal)
+        }
+      },
+
+      async update(request, signal) {
+        const { name, content, expectedRevision } = request.payload
+        const editor = ctx.get('skillEditor')
+        if (editor === undefined) return err(request, skillEditorAbsent())
+        try {
+          const document = await editor.update(name, content, expectedRevision, { signal })
+          return ok(request, skillDocumentView(document))
+        } catch (error: unknown) {
+          return skillEditorFailure(request, name, error, signal)
         }
       },
     },
