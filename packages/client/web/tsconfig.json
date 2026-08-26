@@ -27,6 +27,9 @@
       "path": "../ui-renderer"
     },
     {
+      "path": "../../task-surface/task-surface"
+    },
+    {
       "path": "../../runtime-diagnostics/invariants"
     }
   ],

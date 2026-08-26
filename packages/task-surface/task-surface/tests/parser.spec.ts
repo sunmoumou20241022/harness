@@ -72,8 +72,14 @@ describe('Task Surface parser', () => {
       priority: ['speed', 'safety'],
     })
     expect(Object.isFrozen(values)).toBe(true)
-    expect(formatTaskSurfaceSubmission(normalizedModel, values, 'Proceed')).toContain('- Reason: ship it')
-    expect(formatTaskSurfaceSubmission(normalizedModel, values, 'Proceed')).toContain('- Note: Proceed')
+    const summary = formatTaskSurfaceSubmission(normalizedModel, values, 'Proceed')
+    expect(summary).toContain('- Reason: ship it')
+    expect(summary).toContain('- Note: Proceed')
+    // Option ids render as their declared labels; toggles stay booleans.
+    expect(summary).toContain('- Region: EU')
+    expect(summary).toContain('- Checks: Lint')
+    expect(summary).toContain('- Dry run: true')
+    expect(summary).toContain('- Priority: Speed, Safety')
     expect(() => normalizeTaskSurfaceValues(normalizedModel, { reason: 'x', unknown: true })).toThrow(/unknown field/)
     expect(() => normalizeTaskSurfaceValues(normalizedModel, { reason: 'x', region: 'asia' })).toThrow(/declared option/)
   })

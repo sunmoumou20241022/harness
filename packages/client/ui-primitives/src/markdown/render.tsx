@@ -115,6 +115,17 @@ export interface MarkdownFileMentions {
 }
 
 /**
+ * Owner-selected tightening of the untrusted-output defaults; absent fields
+ * keep the shipped assistant-render behavior byte-for-byte.
+ */
+export interface MarkdownRenderPolicy {
+  /** Remote images: `'alt-only'` renders the alt-text span instead of an `<img>`. */
+  readonly images?: 'render' | 'alt-only'
+  /** Raw HTML: `'omit'` drops HTML nodes entirely instead of showing their source text. */
+  readonly html?: 'literal' | 'omit'
+}
+
+/**
  * One render pass's state: immutable options and targets plus the footnote
  * numbering accumulated in document order while references render.
  */
@@ -125,6 +136,8 @@ export interface MarkdownRenderContext {
   readonly codeLabels: MarkdownCodeLabels | undefined
   /** Inline-code file mentions; absent wherever no opener vocabulary exists. */
   readonly fileMentions: MarkdownFileMentions | undefined
+  /** Owner-selected untrusted-output policy overrides. */
+  readonly policy: MarkdownRenderPolicy | undefined
   /** Inside an anchor's children: interactive mentions must not nest there. */
   readonly inLink?: boolean
   /** Reference targets visible to this pass. */
@@ -259,8 +272,9 @@ function renderNode(node: Md.RootContent, key: Key, context: MarkdownRenderConte
       return <code key={key}>{value}</code>
     }
     case 'html':
-      // No HTML parser enters the pipeline: raw HTML stays literal text.
-      return node.value
+      // No HTML parser enters the pipeline: raw HTML stays literal text, or
+      // drops entirely under the omit policy.
+      return context.policy?.html === 'omit' ? null : node.value
     case 'code':
       return renderCode(node, key, context)
     case 'math':
@@ -279,7 +293,7 @@ function renderNode(node: Md.RootContent, key: Key, context: MarkdownRenderConte
     case 'linkReference':
       return renderLinkReference(node, key, context)
     case 'image':
-      return renderImage(node.url, node.alt ?? '', key)
+      return renderImage(node.url, node.alt ?? '', key, context)
     case 'imageReference':
       return renderImageReference(node, key, context)
     case 'footnoteReference':
@@ -468,8 +482,10 @@ function inlineCodeHttpUrl(value: string): string | undefined {
   }
 }
 
-function renderImage(url: string, alt: string, key: Key): ReactNode {
-  const imageSrc = remoteImageUrl(sanitizeUrl(normalizeUri(url)))
+function renderImage(url: string, alt: string, key: Key, context: MarkdownRenderContext): ReactNode {
+  const imageSrc = context.policy?.images === 'alt-only'
+    ? undefined
+    : remoteImageUrl(sanitizeUrl(normalizeUri(url)))
   if (imageSrc === undefined) {
     return <span key={key} className={css.imageAlt}>{alt}</span>
   }
@@ -516,7 +532,7 @@ function renderImageReference(
 ): ReactNode {
   const definition = context.targets.definitions.get(node.identifier.toUpperCase())
   if (definition === undefined) return `![${node.alt ?? ''}${referenceSuffix(node)}`
-  return renderImage(definition.url, node.alt ?? '', key)
+  return renderImage(definition.url, node.alt ?? '', key, context)
 }
 
 function renderFootnoteReference(

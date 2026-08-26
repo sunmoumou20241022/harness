@@ -20,7 +20,7 @@ The normal projection is tolerant: malformed metadata and mismatched dismissal d
 
 Task Surface Markdown is treated as untrusted assistant content. Renderers omit raw HTML and embedded media, render remote images as alt text only, disable automatic link previews, and require explicit user activation for absolute `http:` and `https:` links. The package provides the policy and URL checks; a renderer remains responsible for applying the policy.
 
-This release is read-only. Submission handling, dismissal transport, API proxy methods, tool implementations, transcript rows, Dock UI, and complete bundle registration remain consumer-owned follow-up work. The package describes a presentation and correlation seam; it does not create tasks, schedule agents, or provide a multi-agent control plane.
+The initial release was read-only; complete bundle registration and the web renderer have since shipped in [the renderer note](2026-08-26-task-surface-web-renderer.md), whose card submits the formatted confirmation as one ordinary queued user message. Dismissal transport, API proxy methods, tool implementations, and Dock integration remain consumer-owned follow-up work. The package describes a presentation and correlation seam; it does not create tasks, schedule agents, or provide a multi-agent control plane.
 
 ## Alternatives considered
 

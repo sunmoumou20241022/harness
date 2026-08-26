@@ -42,6 +42,6 @@ There is no independent KV-cache effect. Any effect follows from the tool result
 ## Known Limitations and Deferred Work
 
 - **Read-only first stage** — this package does not admit submissions, coordinate dismissal requests, claim queue entries, or schedule agents.
-- **Host integration deferred** — the active read service, API proxy methods, tool implementation, Web transcript row, Dock, and assembled bundle registration are separate consumers.
+- **Host integration partially deferred** — API proxy methods, tool implementation, the active read service, and Dock integration are separate consumers; assembled web bundle registration and the Web toolview card ([dsh-client-ui-task-surface](../../client/ui-task-surface/README.md)) have shipped.
 - **Renderer-owned enforcement** — the parser exposes the Markdown policy and URL validator; the Web Markdown renderer must apply the policy when it renders blocks.
 - **One active occurrence** — strict replay rejects a second open occurrence until the current one is bypassed or dismissed; the session log remains authoritative.

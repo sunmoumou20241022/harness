@@ -30,6 +30,9 @@ import type {
 // wire-fabrication boundary (the schema layer's one-cast-point posture).
 import type { CommandId } from '@deepseek-ai/dsh-commands/brand'
 import type { CommandDescriptor, CommandExecution, CommandResult } from '@deepseek-ai/dsh-commands/types'
+import type {
+  TaskSurfaceModelV1, TaskSurfacePresentationMeta,
+} from '@deepseek-ai/dsh-task-surface/client'
 import { deriveEventMessage, foldSurface } from '@deepseek-ai/dsh-session/surface'
 import type {
   ApiProxy, ClientRequest, ClientResponse, HistoryEntry, HostFrame, MuxFrame, RpcReceipt,
@@ -281,6 +284,90 @@ const WEB_FETCH_RESULT: Omit<Extract<ToolResultView, { card: 'web'; kind: 'fetch
   truncated: false,
 }
 
+/**
+ * Task Surface model for the surface sample turn, covering every block kind
+ * and every field kind in one declarative card. Typed against the domain's
+ * wire type so authoring drift fails compilation; the browser card stays the
+ * sole runtime decoder.
+ */
+const TASK_SURFACE_MODEL: TaskSurfaceModelV1 = {
+  version: 1,
+  title: '发布确认：notes-service v2.4.0',
+  description: '检查发布参数，填写确认原因后提交。',
+  sections: [
+    {
+      id: 'summary',
+      title: '发布概览',
+      layout: { kind: 'stack' },
+      blocks: [
+        { kind: 'markdown', text: '构建 **v2.4.0** 已通过全部检查，等待操作者确认。' },
+        {
+          kind: 'metrics',
+          items: [
+            { label: '用例', value: '128', detail: '全部通过' },
+            { label: '覆盖率', value: '86%', detail: '阈值 80%' },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'detail',
+      title: '变更明细',
+      layout: { kind: 'grid', columns: 2 },
+      blocks: [
+        {
+          kind: 'table',
+          columns: [{ id: 'pkg', label: '包' }, { id: 'change', label: '变更' }],
+          rows: [{ pkg: 'runtime', change: '修复重连竞态' }, { pkg: 'cli', change: '新增 --profile web' }],
+        },
+        { kind: 'diff', path: 'src/config.ts', before: 'timeout = 30', after: 'timeout = 60' },
+        { kind: 'notice', tone: 'warning', text: '回滚窗口为 30 分钟。' },
+      ],
+    },
+  ],
+  fields: [
+    { kind: 'text', id: 'reason', label: '确认原因', required: true, multiline: true },
+    {
+      kind: 'choice',
+      id: 'window',
+      label: '发布窗口',
+      options: [{ id: 'now', label: '立即' }, { id: 'low', label: '低峰（02:00）', detail: '默认建议' }],
+    },
+    {
+      kind: 'multi-choice',
+      id: 'guards',
+      label: '护栏',
+      options: [{ id: 'canary', label: '金丝雀 5%' }, { id: 'freeze', label: '冻结变更' }],
+    },
+    { kind: 'toggle', id: 'notify', label: '完成后通知群', initial: true },
+    {
+      kind: 'order',
+      id: 'steps',
+      label: '执行顺序',
+      options: [
+        { id: 'build', label: '构建镜像' },
+        { id: 'migrate', label: '数据库迁移' },
+        { id: 'deploy', label: '滚动部署' },
+      ],
+      initial: ['build', 'migrate', 'deploy'],
+    },
+  ],
+  submit: { label: '确认发布' },
+}
+
+/**
+ * The durable presentation meta the surface turn attaches to its `tool/result`
+ * event — a plain JSON value exactly as a surface-producing tool would author
+ * it. The branded surfaceId is cast at this fixture's wire-fabrication
+ * boundary, matching the one-cast-point posture of the command ids above.
+ */
+const TASK_SURFACE_META: TaskSurfacePresentationMeta = {
+  kind: 'dsh/task-surface',
+  version: 1,
+  surfaceId: 'fx-surface-release' as never,
+  model: TASK_SURFACE_MODEL,
+}
+
 const DEEPSEEK_REASONING = {
   efforts: [
     { id: 'off', name: 'Off' },
@@ -353,7 +440,7 @@ function fixtureUsage(turn: number, step: number): TokenUsage {
   }
 }
 
-/** fx-alpha history script: 75 turns (~150+ messages -> 4 pages at PAGE_MESSAGES=50),
+/** fx-alpha history script: 76 turns (~155+ messages -> 4 pages at PAGE_MESSAGES=50),
  *  mixing reasoning blocks / tool call+result / context. */
 function buildAlphaLog(): SessionEvent[] {
   const events: Record<string, unknown>[] = []
@@ -419,7 +506,7 @@ function buildAlphaLog(): SessionEvent[] {
   // Three view-sample turns (60-62) cover the built-in card types. The real filesystem names in
   // turns 62-63 also exercise their dedicated generic-row icon/title/path summaries. `echo` above
   // stays presenter-less as the unknown fallback.
-  const toolTurn = (turn: number, name: string, args: string, resultText: string): void => {
+  const toolTurn = (turn: number, name: string, args: string, resultText: string, meta?: unknown): void => {
     const callId = `fx-call-${turn}`
     push({ type: 'turn/start', data: { turn } })
     push({ type: 'user/message', surfaceOp: 'append', data: userMessage(text(`问题 ${turn}：${name} 样本。`)) })
@@ -429,7 +516,10 @@ function buildAlphaLog(): SessionEvent[] {
       data: { turn, step: 0, message: assistantMessage([{ type: 'tool-call', id: callId, name, arguments: args } as ContentBlock]) },
     })
     push({ type: 'tool/call', data: { turn, step: 0, callId, name, arguments: args } })
-    push({ type: 'tool/result', surfaceOp: 'append', data: { turn, step: 0, message: toolResultMessage(callId, text(resultText), false) } })
+    push({
+      type: 'tool/result', surfaceOp: 'append',
+      data: { turn, step: 0, message: toolResultMessage(callId, text(resultText), false), ...(meta === undefined ? {} : { meta }) },
+    })
     push({ type: 'step/end', data: { turn, step: 0 } })
     push({ type: 'turn/end', data: { turn, reason: { kind: 'completed' } } })
   }
@@ -489,7 +579,15 @@ function buildAlphaLog(): SessionEvent[] {
     push({ type: 'step/end', data: { turn, step: 0 } })
     push({ type: 'turn/end', data: { turn, reason: { kind: 'completed' } } })
   }
-  // Turn 74: todo_write sample — the TodoRow toolview in the flow plus the
+  // Turn 74: the Task Surface keyed toolview — a settled call whose durable
+  // result metadata carries `kind: 'dsh/task-surface'`, so ui-tool's dispatch
+  // routes it to the declarative card regardless of the unknown fx-* name
+  // (which keeps the pending call on the documented generic fallback row).
+  // The model covers every block kind and every field kind. Ordered BEFORE the
+  // todo turn for the standing-plan reason the bash/web turns state above.
+  toolTurn(74, 'fx-task-surface', '{"checklist":"release/v2.4.0"}', '发布检查表已生成，等待操作者确认。', TASK_SURFACE_META)
+
+  // Turn 75: todo_write sample — the TodoRow toolview in the flow plus the
   // todo/write snapshot event feeding the TodoPanel plan strip. Two items are
   // in_progress: this fixture chooses the parallel policy, so both surfaces
   // must render a parallel plan rather than the first active item alone.
@@ -588,7 +686,7 @@ function buildAlphaLog(): SessionEvent[] {
   push({ type: 'turn/end', data: { turn: 73, reason: { kind: 'completed' } } })
 
   const todoArgs = JSON.stringify({ todos: fixtureTodos })
-  toolTurn(74, 'todo_write', todoArgs, 'Updated todo list: 1 pending, 2 in progress, 1 completed.')
+  toolTurn(75, 'todo_write', todoArgs, 'Updated todo list: 1 pending, 2 in progress, 1 completed.')
   // The real tool appends the snapshot mid-execution — between tool/call and
   // tool/result — so the fixture reproduces that exact ordering (the last
   // toolTurn events run ... tool/call, tool/result, step/end, turn/end).
@@ -1580,7 +1678,7 @@ function createFixtureWorld(options: FixtureOptions): FixtureWorld {
       revision: 1,
     }],
   ])
-  const nextTurn = new Map<SessionId, number>([[sid('fx-alpha'), 75]])
+  const nextTurn = new Map<SessionId, number>([[sid('fx-alpha'), 76]])
   let nextSession = 1
   let nextRpc = 1
   let attachedSessions = options.empty ? 0 : 1

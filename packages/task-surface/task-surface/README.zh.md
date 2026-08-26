@@ -42,6 +42,6 @@ Task Surface Markdown 是不可信的 assistant 内容。渲染器必须省略�
 ## 已知局限与延后工作
 
 - **第一阶段只读**——本包不接收提交、不协调关闭请求、不认领队列条目，也不调度 agent。
-- **宿主集成延后**——活动读取服务、ApiProxy 方法、工具实现、Web transcript 行、Dock 和完整 bundle 注册由后续消费者负责。
+- **宿主集成部分延后**——ApiProxy 方法、工具实现、活动读取服务与 Dock 集成由后续消费者负责；完整 web bundle 注册与 Web 工具视图卡片（[dsh-client-ui-task-surface](../../client/ui-task-surface/README.zh.md)）已交付。
 - **渲染器负责执行策略**——解析器提供 Markdown 策略和 URL 校验器；Web Markdown 渲染器必须在渲染 block 时应用该策略。
 - **只允许一个活动实例**——在当前实例被绕过或关闭前，严格回放拒绝第二个打开实例；会话日志仍是权威来源。

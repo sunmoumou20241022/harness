@@ -43,6 +43,9 @@
       "path": "../../runtime-diagnostics/invariants"
     },
     {
+      "path": "../../task-surface/task-surface"
+    },
+    {
       "path": "../../util/brand"
     }
   ]

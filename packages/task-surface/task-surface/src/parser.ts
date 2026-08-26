@@ -472,6 +472,13 @@ export function normalizeTaskSurfaceValues(
  * @param note - optional non-empty user note.
  * @returns a deterministic plain-text submission summary.
  */
+
+/** Render one submitted value as its user-visible label where the field declares options. */
+function submissionValue(field: TaskSurfaceField, item: string | boolean): string {
+  const id = String(item)
+  return 'options' in field ? field.options.find(option => option.id === id)?.label ?? id : id
+}
+
 export function formatTaskSurfaceSubmission(
   surfaceModel: TaskSurfaceModelV1,
   values: TaskSurfaceValues,
@@ -481,7 +488,11 @@ export function formatTaskSurfaceSubmission(
   for (const field of surfaceModel.fields ?? []) {
     const value = values[field.id]
     if (value === undefined) continue
-    const rendered = Array.isArray(value) ? value.join(', ') : String(value)
+    // typeof-object discriminates where Array.isArray's negative branch would
+    // retain readonly string[] (the declared value type).
+    const rendered = typeof value === 'object'
+      ? value.map(item => submissionValue(field, item)).join(', ')
+      : submissionValue(field, value)
     lines.push(`- ${field.label}: ${rendered}`)
   }
   if (note !== undefined) {

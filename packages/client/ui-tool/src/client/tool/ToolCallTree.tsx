@@ -10,6 +10,25 @@ function callName(node: ToolCallBlock): string {
   return 'kind' in node ? node.call?.name ?? '' : node.name
 }
 
+/**
+ * Keyed dispatch entry for a settled call whose result carries Task Surface
+ * presentation metadata: the surface is tool-agnostic (any wire tool can open
+ * one), so the meta kind — not the tool name — owns the row. The kind tag is
+ * checked structurally here and fully validated by the domain decoder inside
+ * the card, so a malformed late-wire meta degrades to the card's unavailable
+ * face instead of rerouting to the generic row. Running calls have no meta yet
+ * and keep the generic card until their result lands.
+ */
+function dispatchKey(node: ToolCallBlock): string {
+  if (!('kind' in node)) return callName(node)
+  // The meta arrives as unvalidated wire data; the literal check routes only
+  // tagged payloads to the task-surface seat.
+  const meta = node.meta as { kind?: unknown } | undefined
+  return meta?.kind === 'dsh/task-surface'
+    ? 'dsh/task-surface'
+    : callName(node)
+}
+
 /** One atomic call dispatched through the Tool-owned keyed slot. */
 const ToolCall = memo(function ToolCall({
   renderSlot, callId, toolName, block, openFile, selected, cwd, home, inspectCall, t, children,
@@ -38,7 +57,7 @@ const ToolCall = memo(function ToolCall({
       data-selected={selected || undefined}
     >
       {renderSlot('tool.call.toolview', owner, {
-        entryKey: toolName,
+        entryKey: dispatchKey(block),
         fallback: <GenericToolCard {...owner} t={t} />,
       })}
       {children}

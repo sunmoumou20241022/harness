@@ -20,7 +20,7 @@ tool result 在 `tool/result.data.meta` 的 `kind: 'dsh/task-surface'`、`versio
 
 Task Surface Markdown 被视为不可信 assistant 内容。renderer 必须省略原始 HTML 和嵌入媒体，将远程图片仅渲染为 alt 文本，关闭自动链接预览，并要求用户显式激活绝对 `http:` 和 `https:` 链接。本包提供策略和 URL 检查；renderer 仍负责执行策略。
 
-本次发布为只读版本。提交处理、dismissal transport、ApiProxy 方法、工具实现、transcript 行、Dock UI 和完整 bundle 注册仍由后续消费者负责。本包提供 presentation 与 correlation seam，不创建 task、不调度 agent，也不提供 multi-agent control plane。
+初始发布为只读版本；完整 bundle 注册与 web 渲染器已在[渲染器笔记](2026-08-26-task-surface-web-renderer.zh.md)中交付，其卡片把格式化确认文本作为一条普通排队用户消息提交。dismissal transport、ApiProxy 方法、工具实现与 Dock 集成仍由后续消费者负责。本包提供 presentation 与 correlation seam，不创建 task、不调度 agent，也不提供 multi-agent control plane。
 
 ## 备选方案
 

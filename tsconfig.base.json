@@ -229,6 +229,10 @@
       "@deepseek-ai/dsh-client-ui-settings-plugin-inventory": ["./packages/client/ui-settings-plugin-inventory/src"],
       "@deepseek-ai/dsh-client-locale": ["./packages/client/locale/src"],
       "@deepseek-ai/dsh-client-web": ["./packages/client/web/src"],
+      // Subpath imports defeat the dsh-* wildcard (the star would capture the
+      // subpath too), so the task-surface domain package needs explicit rows.
+      "@deepseek-ai/dsh-task-surface": ["./packages/task-surface/task-surface/src"],
+      "@deepseek-ai/dsh-task-surface/client": ["./packages/task-surface/task-surface/src/client.ts"],
       // sdk/ folders are role-named without their npm-side sdk/jsonrpc prefixes,
       // so the generic wildcard cannot map these three package names.
       "@deepseek-ai/dsh-sdk-client": ["./packages/sdk/client/src"],
@@ -268,6 +272,7 @@
         "./packages/extensions/*/src",
         "./packages/sandbox/*/src",
         "./packages/hooks/*/src",
+        "./packages/task-surface/*/src",
         "./packages/session/*/src",
         "./packages/session-query/*/src",
         "./packages/settings/*/src",

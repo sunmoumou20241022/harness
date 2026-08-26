@@ -66,6 +66,11 @@
       config:
         maxNoteBytes: 8192
 
+    # Active Task Surface occurrence projection over session logs; the browser
+    # renderer reads durable presentation metadata directly.
+    - id: task-surface
+      name: '@deepseek-ai/dsh-task-surface'
+
     # Browser Session export: `/export` command plus the shared download dialog.
     - id: session-log-download
       name: '@deepseek-ai/dsh-session-log-export'
@@ -219,6 +224,11 @@
     # Tool call tree, generic fallback, and keyed business Tool views.
     - id: ui-tool
       name: '@deepseek-ai/dsh-client-ui-tool'
+
+    # Keyed toolview for `dsh/task-surface` results: declarative blocks and
+    # field controls whose submit posts one ordinary user prompt.
+    - id: ui-task-surface
+      name: '@deepseek-ai/dsh-client-ui-task-surface'
 
     - id: ui-cordis
       name: '@deepseek-ai/dsh-client-ui-cordis'
