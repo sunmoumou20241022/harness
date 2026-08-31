@@ -53,6 +53,14 @@ export const inject = ['skills']
 export interface Config {
   /** Unique provider name. Defaults to `local`. */
   providerName?: string
+  /**
+   * Whether this mount publishes the process-global `skillEditor` service.
+   * Host-composition mounts keep the default; agent-preset mounts must set
+   * `editor: false` — a preset row publishing a service outside an `isolate`
+   * realm fails the mount, and per-session editors would shadow the host
+   * instance the api-proxy reads.
+   */
+  editor?: boolean
   /** Whether project and user roots are included around custom roots. */
   includeDefaultRoots?: boolean
   /** DeepSeek Harness config root. Defaults to `$DSH_HOME` or `~/.dsh`. */
@@ -79,6 +87,7 @@ export interface Config {
 
 export const Config: Schema<Config> = z.object({
   providerName: z.string().min(1).default('filesystem'),
+  editor: z.boolean().default(true),
   includeDefaultRoots: z.boolean().default(true),
   dshHome: z.string(),
   agentsHome: z.string(),
@@ -147,7 +156,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     provider = new FileSystemSkillProvider(ctx, control, config)
     return provider
   })
-  ctx.provide('skillEditor', provider)
+  if (config.editor) ctx.provide('skillEditor', provider)
   ctx.effect(function* () {
     yield async () => { await provider.dispose() }
   }, 'skill-filesystem watcher')

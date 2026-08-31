@@ -37,6 +37,17 @@ declare module '@deepseek-ai/dsh-session/types' {
       shadowedRange: { start: number; end: number }
       shadowedSeqs: number[]
       shadowedTokenCount: number
+      /**
+       * Original user-message seqs whose content the checkpoint carries verbatim,
+       * in preservation order. A directly protected message is a current
+       * `shadowedSeqs` node; an inherited message is a raw-log leaf named by a
+       * shadowed prior checkpoint's producing summary, so this list is not
+       * necessarily a subset of the current `shadowedSeqs`. Absent when the
+       * replacement carries no protected message.
+       */
+      protectedUserMessageSeqs?: number[]
+      /** Estimated token price of the preserved content, recorded so a later compaction can price the checkpoint's shrinkable remainder without re-measuring. */
+      protectedTokenCount?: number
       /** The provider route that wrote the summary. */
       provider: string
       /**
@@ -116,4 +127,9 @@ export interface CompactionResult {
   shadowedSeqs: number[]
   /** Estimated token count of the shadowed content. */
   shadowedTokenCount: number
+  /**
+   * How many whitelisted user messages the checkpoint carried verbatim
+   * (see `compaction/summary.protectedUserMessageSeqs`). Absent when none.
+   */
+  protectedUserMessageCount?: number
 }

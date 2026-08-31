@@ -46,7 +46,7 @@ class StepwiseToolAdapter extends LlmAdapter {
       provider,
       id: model,
       name: model,
-      context: { contextWindow: 400 },
+      context: { contextWindow: 800 },
     })
   }
 
@@ -57,7 +57,7 @@ class StepwiseToolAdapter extends LlmAdapter {
       const id = CallId(`c${n}`)
       const args = `{"i":${n}}`
       yield { type: 'block-start', index: 0, blockType: 'text' }
-      yield { type: 'block-end', index: 0, block: { type: 'text', text: `step ${n}` } }
+      yield { type: 'block-end', index: 0, block: { type: 'text', text: `step ${n} ${'progress reasoning detail '.repeat(8)}` } }
       yield { type: 'block-start', index: 1, blockType: 'tool-call' }
       yield { type: 'block-end', index: 1, block: { type: 'tool-call', id, name: 'work', arguments: args } }
       yield { type: 'finish', reason: { kind: 'tool-calls' } }
@@ -191,8 +191,11 @@ function overflowHistorySeed(): SessionEvent[] {
     session.append('turn/start', {
       turn,
     })
+    // Short whitelisted directive: the user's words ride the checkpoint
+    // verbatim, so the disposable bulk — and the sentinel that must LEAVE the
+    // context after compaction — lives in the assistant narration.
     session.append('user/message', createUserMessage({
-      content: [{ type: 'text', text: `${sentinel} ${'old context '.repeat(200)}` }],
+      content: [{ type: 'text', text: `continue task ${turn}` }],
       source: { kind: 'user' },
     }), { surfaceOp: 'append' })
     session.append('step/start', { turn, step: 1 })
@@ -201,7 +204,7 @@ function overflowHistorySeed(): SessionEvent[] {
       step: 1,
       message: createMessage({
         role: 'assistant',
-        content: [{ type: 'text', text: `historical response ${turn} ${'detail '.repeat(200)}` }],
+        content: [{ type: 'text', text: `historical response ${turn} ${sentinel} ${'detail '.repeat(200)}` }],
         source: {
           kind: 'model',
           ...{ provider: 'mock', model: 'mock' },

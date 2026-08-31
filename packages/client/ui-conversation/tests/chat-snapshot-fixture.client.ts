@@ -283,9 +283,14 @@ export function chatSnapshotFixture(input: {
     ? previous.locations
     : new FixtureLocationIndex()
   locations.replace(byTurn)
+  // The timeline must also rebuild when a running partial or running call
+  // introduces a turn the timings maps never mention: those turns are open
+  // in `turns` above, and reusing the previous timeline would hide them.
   const timeline = previous !== undefined
     && previous.legacy.turnTimings === legacy.turnTimings
     && previous.legacy.turnEnds === legacy.turnEnds
+    && previous.legacy.partial === legacy.partial
+    && previous.legacy.runningCalls === legacy.runningCalls
     ? previous.timeline
     : { turnOrder: [...turns.keys()], turns }
   return {

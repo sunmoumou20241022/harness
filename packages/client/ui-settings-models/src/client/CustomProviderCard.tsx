@@ -14,11 +14,13 @@
  * and at least one model — are required here rather than at load, so the
  * failure names the field while the user is still looking at it.
  *
- * There is deliberately no reasoning-effort control, here or on the editor
- * card: effort is a per-MODEL capability, and the models under one provider
- * disagree about it, so a provider-scoped control can only be set to a value
- * some of them reject. The composer's model picker offers each model its own
- * levels instead.
+ * There is deliberately no provider-scoped reasoning-effort control, here or
+ * on the editor card: effort is a per-MODEL capability, and the models under
+ * one provider disagree about it, so a provider-scoped control can only be set
+ * to a value some of them reject. Declaring a model's levels lives in its row's
+ * advanced section ({@link ModelListEditor}); until a hand-declared model has
+ * levels declared there (or in `settings.yaml`), every surface treats it as a
+ * non-reasoning model.
  */
 
 import { useState } from 'react'

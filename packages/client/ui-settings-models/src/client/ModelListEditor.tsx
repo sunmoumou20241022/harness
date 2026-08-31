@@ -21,6 +21,10 @@ import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import { formatCapacity, parseCapacity } from './DeepSeekModelsEditor.tsx'
 import type { DeepSeekModelDraft } from './DeepSeekModelsEditor.tsx'
 import { messageOf } from './store.ts'
+import {
+  THINKING_LEVELS, effortDict, effortPreset, STANDARD_EFFORTS,
+} from './reasoning.ts'
+import type { EffortDict, EffortPreset, ThinkingLevel } from './reasoning.ts'
 import type { en } from './locales.ts'
 import styles from './ModelsSection.module.css'
 
@@ -210,7 +214,34 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
     })
   }
 
-  const patch = (index: number, next: Record<string, string | number | undefined>): void => {
+  /** Write one preset arm's value; `custom` seeds an empty dict when none is stored. */
+  const applyEffortPreset = (index: number, preset: EffortPreset): void => {
+    const row = models.at(index)
+    if (row === undefined) return
+    if (preset === 'unset') patch(index, { reasoningEfforts: undefined })
+    else if (preset === 'disabled') patch(index, { reasoningEfforts: false })
+    else if (preset === 'standard') patch(index, { reasoningEfforts: { ...STANDARD_EFFORTS } })
+    else patch(index, { reasoningEfforts: effortDict(row) })
+  }
+
+  /** Offer or withdraw one level inside a row's custom dict. */
+  const toggleEffortLevel = (index: number, level: ThinkingLevel, offer: boolean): void => {
+    const row = models.at(index)
+    if (row === undefined) return
+    const next: EffortDict = { ...effortDict(row) }
+    if (offer) next[level] = level === 'off' ? null : next[level] ?? level
+    else delete next[level]
+    patch(index, { reasoningEfforts: next })
+  }
+
+  /** Retype one custom level's wire spelling. */
+  const editEffortWire = (index: number, level: ThinkingLevel, wire: string): void => {
+    const row = models.at(index)
+    if (row === undefined) return
+    patch(index, { reasoningEfforts: { ...effortDict(row), [level]: wire } })
+  }
+
+  const patch = (index: number, next: Record<string, string | number | boolean | object | undefined>): void => {
     onChange(models.map((model, at) => {
       if (at !== index) return model
       // Rebuilt rather than spread over: an emptied optional field has to leave
@@ -429,6 +460,59 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
                     onChange={(event) => { editCapacity(index, 'maxTokens', event.target.value) }}
                   />
                 </label>
+                <label className={styles['modelField']}>
+                  <span className={styles['modelFieldLabel']}>{t('modelReasoning')}</span>
+                  <select
+                    className={`${styles['input']} ${styles['selectInput']}`}
+                    value={effortPreset(model)}
+                    aria-label={`${t('modelReasoning')} ${index + 1}`}
+                    disabled={disabled}
+                    onChange={(event) => { applyEffortPreset(index, event.target.value as EffortPreset) }}
+                  >
+                    <option value="unset">{t('modelReasoningUnset')}</option>
+                    <option value="disabled">{t('modelReasoningDisabled')}</option>
+                    <option value="standard">{t('modelReasoningStandard')}</option>
+                    <option value="custom">{t('modelReasoningCustom')}</option>
+                  </select>
+                </label>
+                {effortPreset(model) === 'custom'
+                  ? (
+                    <div className={styles['reasoningLevels']}>
+                      <p className={styles['reasoningHint']}>{t('modelReasoningHint')}</p>
+                      {THINKING_LEVELS.map((level) => {
+                        const dict = effortDict(model)
+                        const offered = level in dict
+                        const wire = dict[level]
+                        return (
+                          <div key={level} className={styles['reasoningLevel']}>
+                            <label className={styles['reasoningOffer']}>
+                              <input
+                                type="checkbox"
+                                checked={offered}
+                                disabled={disabled}
+                                onChange={(event) => { toggleEffortLevel(index, level, event.target.checked) }}
+                              />
+                              <span>{level}</span>
+                            </label>
+                            {offered && level !== 'off'
+                              ? (
+                                <input
+                                  className={styles['input']}
+                                  type="text"
+                                  value={typeof wire === 'string' ? wire : ''}
+                                  placeholder={level}
+                                  aria-label={`${t('modelReasoningWire')} ${level} ${index + 1}`}
+                                  disabled={disabled}
+                                  onChange={(event) => { editEffortWire(index, level, event.target.value) }}
+                                />
+                              )
+                              : null}
+                          </div>
+                        )
+                      })}
+                    </div>
+                  )
+                  : null}
               </div>
             )
             : null}

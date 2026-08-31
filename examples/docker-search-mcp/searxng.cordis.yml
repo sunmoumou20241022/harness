@@ -1,0 +1,33 @@
+# Opt-in Docker-hosted web search for DSH: the SearXNG MCP bridge.
+#
+# DSH spawns `docker run -i --rm … isokoliuk/mcp-searxng` as a stdio child and
+# owns the container's lifetime through the plugin lifecycle (start on connect,
+# stop on dispose — `--rm` cleans the stopped container). The search engine
+# itself is a SEPARATE long-running container started by setup.command; the
+# bridge child reaches it over host.docker.internal (resolved by Docker
+# Desktop; `--add-host` makes the same row work on native Linux hosts).
+#
+# `docker run -e SEARXNG_URL` (no inline value) forwards the variable from the
+# docker CLI's own environment, which the bridge builds as scrubbed parent env
+# + config.env — so the URL must ride config.env to survive credential
+# scrubbing. Tool names surface as mcp__searxng__searxng_web_search,
+# mcp__searxng__searxng_search_suggestions, mcp__searxng__searxng_instance_info,
+# and mcp__searxng__web_url_read.
+- insert:
+    - id: mcp-searxng
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: searxng
+        transport: stdio
+        command: docker
+        args:
+          - run
+          - '-i'
+          - --rm
+          - --add-host=host.docker.internal:host-gateway
+          - -e
+          - SEARXNG_URL
+          - isokoliuk/mcp-searxng:latest
+        env:
+          SEARXNG_URL: 'http://host.docker.internal:8888'
+        toolCallTimeoutMs: 30000

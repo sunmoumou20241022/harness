@@ -1404,3 +1404,98 @@ describe('API key field', () => {
     expect(screen.queryByText(en.customTitle)).toBeNull()
   })
 })
+
+describe('per-model reasoning efforts', () => {
+  it('writes the standard preset as the OpenAI three levels plus a silent off', async () => {
+    const { mutate } = await mountSection()
+    openEditor('openai')
+
+    fireEvent.click(screen.getByRole('button', { name: en.addModel }))
+    fireEvent.change(screen.getByLabelText(`${en.modelId} 1`), { target: { value: 'thinker' } })
+    expandModel(1)
+    fireEvent.change(screen.getByLabelText(`${en.modelReasoning} 1`), { target: { value: 'standard' } })
+    fireEvent.click(screen.getByText(en.apply))
+
+    await waitFor(() => { expect(mutate).toHaveBeenCalled() })
+    expect(firstMutate(mutate).ops[0]?.value).toEqual([{
+      id: 'thinker',
+      reasoningEfforts: { off: null, low: 'low', medium: 'medium', high: 'high' },
+    }])
+  })
+
+  it('reads a stored false back and drops the field again on unset', async () => {
+    const { mutate } = await mountSection({
+      providers: { openai: { baseURL: 'https://proxy.example/v1', models: [{ id: 'plain', reasoningEfforts: false }] } },
+    })
+    openEditor('openai')
+    expandModel(1)
+
+    expect(screen.getByLabelText(`${en.modelReasoning} 1`)).toHaveProperty('value', 'disabled')
+
+    // Back to undeclared: the key leaves the profile instead of storing a value.
+    fireEvent.change(screen.getByLabelText(`${en.modelReasoning} 1`), { target: { value: 'unset' } })
+    fireEvent.click(buttonNamed(en.apply))
+    await waitFor(() => { expect(mutate).toHaveBeenCalled() })
+    expect(firstMutate(mutate).ops[0]?.value).toEqual([{ id: 'plain' }])
+  })
+
+  it('builds a custom dict from checked levels and their retyped wire values', async () => {
+    const { mutate } = await mountSection()
+    openEditor('openai')
+
+    fireEvent.click(screen.getByRole('button', { name: en.addModel }))
+    fireEvent.change(screen.getByLabelText(`${en.modelId} 1`), { target: { value: 'thinker' } })
+    expandModel(1)
+    fireEvent.change(screen.getByLabelText(`${en.modelReasoning} 1`), { target: { value: 'custom' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: 'high' }))
+    // The wire input arrives prefilled with the canonical spelling; retype it.
+    fireEvent.change(screen.getByLabelText(`${en.modelReasoningWire} high 1`), { target: { value: 'ultra' } })
+    fireEvent.click(screen.getByText(en.apply))
+
+    await waitFor(() => { expect(mutate).toHaveBeenCalled() })
+    expect(firstMutate(mutate).ops[0]?.value).toEqual([{ id: 'thinker', reasoningEfforts: { high: 'ultra' } }])
+  })
+
+  it('refuses to apply a custom dict that offers nothing beyond off', async () => {
+    const { mutate } = await mountSection({
+      providers: { openai: { baseURL: 'https://proxy.example/v1', models: [{ id: 'm' }] } },
+    })
+    openEditor('openai')
+
+    expandModel(1)
+    fireEvent.change(screen.getByLabelText(`${en.modelReasoning} 1`), { target: { value: 'custom' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: 'off' }))
+
+    expect(screen.getByText(`${en.model} 1: ${en.modelReasoningEmpty}`)).toBeTruthy()
+    expect(buttonNamed(en.apply).disabled).toBe(true)
+    expect(mutate).not.toHaveBeenCalled()
+
+    // A checked non-off level with an emptied wire value names that fault too.
+    fireEvent.click(screen.getByRole('checkbox', { name: 'low' }))
+    fireEvent.change(screen.getByLabelText(`${en.modelReasoningWire} low 1`), { target: { value: '' } })
+    expect(screen.getByText(`${en.model} 1: ${en.modelReasoningWireRequired}`)).toBeTruthy()
+    expect(buttonNamed(en.apply).disabled).toBe(true)
+  })
+
+  it('reads a hand-written dict back as custom and keeps it through unrelated edits', async () => {
+    const { mutate } = await mountSection({
+      providers: {
+        openai: {
+          baseURL: 'https://proxy.example/v1',
+          models: [{ id: 'm', contextWindow: 1000, reasoningEfforts: { off: null, max: 'ultra' } }],
+        },
+      },
+    })
+    openEditor('openai')
+    expandModel(1)
+
+    expect(screen.getByLabelText(`${en.modelReasoning} 1`)).toHaveProperty('value', 'custom')
+    expect(screen.getByLabelText(`${en.modelReasoningWire} max 1`)).toHaveProperty('value', 'ultra')
+
+    fireEvent.change(screen.getByLabelText(`${en.modelContextWindow} 1`), { target: { value: '2000' } })
+    fireEvent.click(buttonNamed(en.apply))
+    await waitFor(() => { expect(mutate).toHaveBeenCalled() })
+    expect(firstMutate(mutate).ops[0]?.value)
+      .toEqual([{ id: 'm', contextWindow: 2000, reasoningEfforts: { off: null, max: 'ultra' } }])
+  })
+})

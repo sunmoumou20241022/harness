@@ -1,0 +1,24 @@
+# Opt-in web search for DSH through an already-running felladrin/MiniSearch
+# container (https://github.com/felladrin/MiniSearch): the minisearch-mcp
+# adapter. Unlike the SearXNG example, DSH here does NOT own any container —
+# the MiniSearch instance is the user's own long-running container (started
+# outside DSH, e.g. `docker run -d -p 7860:7860 ghcr.io/felladrin/minisearch`),
+# and this plugin only spawns a plain `node` child that speaks MCP over stdio
+# and calls the instance's HTTP API on localhost.
+#
+# The adapter's only dependency (hash-wasm, pure wasm) is installed by
+# setup.command via `npm install` in this directory — no native builds, no
+# image pulls. Tool names surface as mcp__minisearch__web_search and
+# mcp__minisearch__read_pages.
+- insert:
+    - id: minisearch-mcp
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: minisearch
+        transport: stdio
+        command: node
+        args:
+          - /Users/sun/Developer/deepseek-harness/examples/minisearch-mcp/minisearch-mcp.mjs
+        env:
+          MINISEARCH_URL: 'http://localhost:7860'
+        toolCallTimeoutMs: 30000

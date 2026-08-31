@@ -13,5 +13,7 @@ Product plugins that add model-visible request context or durable request/task i
 | [`tmux-context/`](tmux-context/README.md) | tmux location context | — |
 | [`agent-instructions/`](agent-instructions/README.md) | Workspace-instruction context | — |
 | [`task-contract/`](task-contract/README.md) | Immutable first-direct-request task identity | — |
+| [`memory-store/`](memory-store/README.md) | Three-tier working memory, persistence, and hybrid search | — |
+| [`task-anchor/`](task-anchor/README.md) | Folded goal and todo context at step boundaries | — |
 
 Session references are documented in [docs/subsystems/session-reference.md](../../docs/subsystems/session-reference.md); the [`agent-instructions` decision record](../../.agents/notes/implemented/feature/2026-06-24-workspace-context.md) owns its per-agent/session isolation and lifecycle split.

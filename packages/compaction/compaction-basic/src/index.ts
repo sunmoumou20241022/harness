@@ -8,8 +8,7 @@ import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { CompactionEngine, ManualCompactionError } from '@deepseek-ai/dsh-compaction'
 import type { CompactionResult, CompactionTrigger } from '@deepseek-ai/dsh-compaction'
-import type { TokenMeter } from '@deepseek-ai/dsh-token-meter'
-import type { Session } from '@deepseek-ai/dsh-session'
+import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import { CONTEXT_WINDOW_EXCEEDED_CODE, assertNever } from '@deepseek-ai/dsh-llm'
 import type { LlmCallConfig } from '@deepseek-ai/dsh-llm'
 import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
@@ -25,8 +24,10 @@ import {
 import {
   assertNoActiveCompaction,
   compactSurfaceRegion,
+  isCompactionProtected,
   selectCompactableRange,
 } from './region.ts'
+import type { RegionDependencies } from './region.ts'
 import { summarizeWithLlm } from './summarizer.ts'
 import type { SummarizationInput, SummaryResult } from './summarizer.ts'
 import type {
@@ -44,9 +45,6 @@ export type {
   ResolvedRetention,
   ResolvedTargetPolicy,
 } from './types.ts'
-
-/** The region transaction's view of this service's dynamically dispatched summarizer. */
-type RegionSummarize = (input: SummarizationInput, agent: Agent, signal?: AbortSignal) => Promise<SummaryResult>
 
 /** Resolve the exact provider/model durably routed for the latest request. */
 function routedTarget(
@@ -78,6 +76,7 @@ const summarizationModelSchema = z.string()
 const maxTokensSchema = z.number().step(1).min(1)
 const compactionRetriesSchema = z.number().step(1).min(0)
 const maxOverflowRetriesSchema = z.number().step(1).min(0)
+const protectedSourceKindsSchema = z.array(z.string())
 
 const modelPolicy: z<ModelCompactPolicyConfig> = z.object({
   provider: z.string().required(),
@@ -114,6 +113,7 @@ export class BasicCompactionEngine extends CompactionEngine {
     maxOverflowRetries: maxOverflowRetriesSchema,
     modelPolicies: z.array(modelPolicy),
     auto: z.boolean(),
+    protectedSourceKinds: protectedSourceKindsSchema,
   })
 
   /** Resolved and validated compaction configuration. */
@@ -126,6 +126,7 @@ export class BasicCompactionEngine extends CompactionEngine {
   constructor(ctx: Context, config: BasicCompactionConfig = {}) {
     super(ctx)
     this.config = resolveConfig(config)
+    this.protectedKinds = new Set(this.config.protectedSourceKinds)
     if (this.config.auto) this._registerAutomaticCompaction()
   }
 
@@ -285,7 +286,7 @@ export class BasicCompactionEngine extends CompactionEngine {
         prune.pruneSession(agent.session)
         measurement = meter.measure(agent.session)
       }
-      const range = selectCompactableRange(agent.session, measurement, 0)
+      const range = selectCompactableRange(agent.session, measurement, 0, this.isProtected)
       if (range === null) return null
       return this.compactRegion(range.start, range.end, agent, signal)
     }
@@ -313,7 +314,7 @@ export class BasicCompactionEngine extends CompactionEngine {
 
     let result: CompactionResult | null = null
     for (let attempt = 0; attempt <= spec.compactionRetries; attempt += 1) {
-      const range = selectCompactableRange(agent.session, measurement, spec.retainTokens)
+      const range = selectCompactableRange(agent.session, measurement, spec.retainTokens, this.isProtected)
       if (range === null) {
         /* v8 ignore else -- concrete replacement preserves a compactable checkpoint; subclass hooks cannot mutate it. */
         if (result === null) return null
@@ -376,10 +377,15 @@ export class BasicCompactionEngine extends CompactionEngine {
         const operationSignal = AbortSignal.any([agentSignal, signal])
         try {
           operationSignal.throwIfAborted()
+          // An orphaned bracket (start/summary without end) must surface as
+          // `busy` even when the current surface is no longer shrinkable —
+          // silently returning null would hide the stuck compaction state.
+          assertNoActiveCompaction(agent.session, 'manual compaction')
           const range = selectCompactableRange(
             agent.session,
             this.ctx.tokenMeter.measure(agent.session),
             0,
+            this.isProtected,
           )
           if (range === null) return null
           return await compactSurfaceRegion(
@@ -419,12 +425,22 @@ export class BasicCompactionEngine extends CompactionEngine {
     }
   }
 
-  /** Bind the effective token meter and dynamically dispatched summarizer hook. */
-  private regionDependencies(): { meter: TokenMeter; summarize: RegionSummarize } {
+  /** Bind the effective token meter, summarizer hook, and protection whitelist. */
+  private regionDependencies(): RegionDependencies {
     return {
       meter: this.ctx.tokenMeter,
       summarize: (input, owner, abort) => this.summarize(input, owner, abort),
+      isProtected: this.isProtected,
     }
+  }
+
+  /** Configured protection whitelist beyond the always-protected human `user` kind. */
+  private readonly protectedKinds: ReadonlySet<string>
+
+  /** The compaction protection predicate: human messages plus configured source kinds. */
+  private readonly isProtected = (event: SessionEvent): boolean => {
+    if (isCompactionProtected(event)) return true
+    return event.type === 'user/message' && this.protectedKinds.has(event.data.source.kind)
   }
 }
 

@@ -19,9 +19,11 @@ import type {
   LlmFailure,
   LlmResolvedModelInfo,
   Message,
+  MessageSource,
   StreamChunk,
   TokenUsage,
 } from '@deepseek-ai/dsh-llm'
+import type { TokenMeasurement } from '@deepseek-ai/dsh-token-meter'
 import SessionStore, { Session, SessionId } from '@deepseek-ai/dsh-session'
 import TokenMeter from '@deepseek-ai/dsh-token-meter'
 import { agentEvents, type Agent, type RequestErrorAction } from '@deepseek-ai/dsh-agent'
@@ -29,6 +31,16 @@ import ToolResultPruner from '@deepseek-ai/dsh-compaction-tool-result-pruner'
 
 const SIGNAL = new AbortController().signal
 const MODEL = 'test-model'
+
+// Test-only message sources: deployments merge their own kinds into the map.
+// The whitelist tests configure two local kinds and distinguish both from the
+// always-protected human `user` kind.
+declare module '@deepseek-ai/dsh-llm' {
+  interface MessageSourceMap {
+    'test-memory': { kind: 'test-memory' }
+    'test-anchor': { kind: 'test-anchor' }
+  }
+}
 
 class ContextAdapter extends LlmAdapter {
   constructor(private readonly contextWindow: number) {
@@ -102,13 +114,18 @@ function promptInput(text: string): SummarizationInput {
   })] }
 }
 
-/** Closed two-message turns followed by one open turn for durable compaction events. */
-function conversation(turns = 4, text = 'fixture '.repeat(40).trim()): Session {
+/**
+ * Closed two-message turns followed by one open turn for durable compaction
+ * events. User messages are SHORT directives — whitelisted from
+ * summarization, so their size works against every shrink check — while
+ * assistant bodies carry the compactable bulk.
+ */
+function conversation(turns = 4, text = 'fixture '.repeat(102).trim()): Session {
   const session = Session.create(SessionId(`conversation-${turns}`))
   for (let turn = 1; turn <= turns; turn += 1) {
     session.append('turn/start', { turn })
     session.append('user/message', createUserMessage({
-      content: [{ type: 'text', text: `${text} user ${turn}` }],
+      content: [{ type: 'text', text: `fixture user ${turn}` }],
       source: { kind: 'user' },
     }), { surfaceOp: 'append' })
     session.append('step/start', { turn, step: 1 })
@@ -145,7 +162,7 @@ function toolConversation(): Session {
     const callId = CallId(`call-${turn}`)
     session.append('turn/start', { turn })
     session.append('user/message', createUserMessage({
-      content: [{ type: 'text', text: `request ${turn} `.repeat(300) }],
+      content: [{ type: 'text', text: `tool request ${turn}` }],
       source: { kind: 'user' },
     }), { surfaceOp: 'append' })
     session.append('step/start', { turn, step: 1 })
@@ -161,7 +178,7 @@ function toolConversation(): Session {
       message: createMessage({
         role: 'assistant',
         content: [
-          { type: 'text', text: `calling ${turn} `.repeat(300) },
+          { type: 'text', text: `calling ${turn} `.repeat(200) },
           { type: 'tool-call', id: callId, name: 'read', arguments: '{}' },
         ],
         source: {
@@ -194,7 +211,7 @@ function oversizedToolResult(chars = 3_000, withCompactablePrompt = false): Sess
   session.append('turn/start', { turn: 1 })
   if (withCompactablePrompt) {
     session.append('user/message', createUserMessage({
-      content: [{ type: 'text', text: 'older history '.repeat(200) }],
+      content: [{ type: 'text', text: 'older history directive' }],
       source: { kind: 'user' },
     }), { surfaceOp: 'append' })
   }
@@ -203,6 +220,22 @@ function oversizedToolResult(chars = 3_000, withCompactablePrompt = false): Sess
     header: { config: { provider: MODEL, model: MODEL } },
     reason: 'initial',
   })
+  if (withCompactablePrompt) {
+    // Shrinkable head bulk: the user prompt is a short whitelisted directive,
+    // so the compactable bulk must live in the assistant's older narration.
+    session.append('assistant/message', {
+      turn: 1,
+      step: 1,
+      message: createMessage({
+        role: 'assistant',
+        content: [{ type: 'text', text: 'older reasoning '.repeat(280) }],
+        source: {
+          kind: 'model',
+          ...{ provider: MODEL, model: MODEL },
+        },
+      }),
+    }, { surfaceOp: 'append' })
+  }
   session.append('assistant/message', {
     turn: 1,
     step: 1,
@@ -298,6 +331,7 @@ describe('compact configuration and defaults', () => {
       maxOverflowRetries: 1,
       modelPolicies: [],
       auto: true,
+      protectedSourceKinds: [],
     })
     expect(Object.isFrozen(resolved)).toBe(true)
   })
@@ -622,13 +656,16 @@ describe('pressure measurement and retention', () => {
       thresholdRatio: 0.9,
       retainTokens: 50,
     })
-    const session = conversation(2, 'x'.repeat(600))
+    const session = conversation(2, 'x'.repeat(1_200))
     expect(await compactIfNeeded(compact, session)).toBeNull()
 
     session.append('request/header', {
       header: {
         config: { provider: MODEL, model: MODEL },
-        system: 's'.repeat(2_000),
+        // Big enough that envelope pressure alone crosses the threshold on
+        // top of the surface, small enough that the retained tail plus a
+        // whitelisted-user checkpoint still lands back under it.
+        system: 's'.repeat(1_200),
       },
       reason: 'resume',
     })
@@ -873,7 +910,12 @@ describe('compaction region transaction', () => {
     const head = session.deriveMessages()[0]!
     expect(head.content[0]?.type).toBe('text')
     expect(head.content[0]?.type === 'text' ? head.content[0].text : '').toContain('<compacted-summary>')
-    expect(head.content.at(-1)).toEqual({ type: 'text', text: '</compacted-summary>' })
+    const framed = head.content.map(block => block.type === 'text' ? block.text : '').join('\n')
+    // The span's two human user messages ride the checkpoint verbatim.
+    expect(framed).toContain('<preserved-user-messages>')
+    expect(framed).toContain('fixture user 1')
+    expect(framed).toContain('fixture user 2')
+    expect(head.content.at(-1)).toEqual({ type: 'text', text: '</preserved-user-messages>' })
 
     const replay = Session.create(SessionId('replay'), [...session.events])
     expect(replay.deriveMessages()).toEqual(session.deriveMessages())
@@ -1092,7 +1134,7 @@ describe('compaction region transaction', () => {
       step: 1,
       message: createMessage({
         role: 'assistant',
-        content: [{ type: 'text', text: 'answer '.repeat(100) }],
+        content: [{ type: 'text', text: 'answer '.repeat(300) }],
         source: {
           kind: 'model',
           ...{ provider: 'historical', model: 'historical' },
@@ -1876,5 +1918,165 @@ describe('automatic listener and loader composition', () => {
     await preStep(ctx, agent(session, MODEL))
     expect(session.events.some(event => event.type === 'compaction/start')).toBe(false)
     expect(await recover(ctx, agent(session, MODEL), overflow())).toBe(false)
+  })
+})
+
+/**
+ * One closed turn whose head carries the four protection classes side by
+ * side: a human directive, a config-whitelisted injection, an
+ * API-whitelisted injection, and an ordinary plugin injection. The assistant
+ * body carries the compactable bulk.
+ */
+function whitelistedConversation(): Session {
+  const session = Session.create(SessionId('whitelist'))
+  const injections: Array<{
+    kind: 'user' | 'test-memory' | 'test-anchor' | 'plugin'
+    text: string
+    source: MessageSource
+  }> = [
+    { kind: 'user', text: 'user directive', source: { kind: 'user' } },
+    { kind: 'test-memory', text: 'memory index body', source: { kind: 'test-memory' } },
+    { kind: 'test-anchor', text: 'task anchor body', source: { kind: 'test-anchor' } },
+    { kind: 'plugin', text: 'plain plugin body', source: { kind: 'plugin', plugin: 'plain' } },
+  ]
+  session.append('turn/start', { turn: 1 })
+  for (const { text, source } of injections) {
+    session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text }],
+      source,
+    }), { surfaceOp: 'append' })
+  }
+  session.append('step/start', { turn: 1, step: 1 })
+  session.append('assistant/message', {
+    turn: 1,
+    step: 1,
+    message: createMessage({
+      role: 'assistant',
+      content: [{ type: 'text', text: 'assistant bulk '.repeat(120) }],
+      source: { kind: 'model', ...{ provider: MODEL, model: MODEL } },
+    }),
+  }, { surfaceOp: 'append' })
+  session.append('step/end', { turn: 1, step: 1 })
+  session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+  session.append('turn/start', { turn: 2 })
+  return session
+}
+
+/** Joined text of one derived message, for substring assertions on framing. */
+function derivedMessageText(messages: ReturnType<Session['deriveMessages']>, index: number): string {
+  // oxlint-disable-next-line typescript/no-non-null-assertion
+  return (messages[index] ?? { content: [] }).content
+    .map(block => block.type === 'text' ? block.text : '')
+    .join('\n')
+}
+
+describe('compaction protection whitelist', () => {
+  it('rejects malformed protectedSourceKinds configuration', () => {
+    expect(() => resolveConfig({ protectedSourceKinds: [''] })).toThrow('non-empty strings')
+    expect(() => resolveConfig({ protectedSourceKinds: ['ok', 1] as unknown as string[] }))
+      .toThrow('non-empty strings')
+    expect(() => resolveConfig({ protectedSourceKinds: ['twin', 'twin'] })).toThrow('more than once')
+  })
+
+  it('carries configured kinds verbatim through compaction', async () => {
+    const compact = service({
+      auto: false,
+      protectedSourceKinds: ['test-memory', 'test-anchor'],
+    })
+    const session = whitelistedConversation()
+    const nodes = [...session.surface.nodes]
+
+    const result = await compact.compactRegion(
+      nodes[0]!,
+      nodes.at(-1)!,
+      agent(session, MODEL),
+      SIGNAL,
+    )
+
+    // user + both whitelisted injections; the plain plugin message is not one.
+    expect(result.protectedUserMessageCount).toBe(3)
+    const framed = derivedMessageText(session.deriveMessages(), 0)
+    expect(framed).toContain('<preserved-user-messages>')
+    expect(framed).toContain('user directive')
+    expect(framed).toContain('memory index body')
+    expect(framed).toContain('task anchor body')
+    expect(framed).not.toContain('plain plugin body')
+    const record = session.events.findLast(event => event.type === 'compaction/summary')
+    expect(record?.type === 'compaction/summary' && record.data.protectedUserMessageSeqs).toHaveLength(3)
+    expect(record?.type === 'compaction/summary' && record.data.protectedTokenCount).toBeGreaterThan(0)
+  })
+
+  it('re-preserves inherited user messages when a later compaction shadows the checkpoint', async () => {
+    const compact = service()
+    const session = Session.create(SessionId('whitelist-chain'))
+    for (const turn of [1, 2]) {
+      session.append('turn/start', { turn })
+      session.append('user/message', createUserMessage({
+        content: [{ type: 'text', text: `directive ${turn}` }],
+        source: { kind: 'user' },
+      }), { surfaceOp: 'append' })
+      session.append('step/start', { turn, step: 1 })
+      session.append('assistant/message', {
+        turn,
+        step: 1,
+        message: createMessage({
+          role: 'assistant',
+          content: [{ type: 'text', text: `assistant bulk ${turn} `.repeat(120) }],
+          source: { kind: 'model', ...{ provider: MODEL, model: MODEL } },
+        }),
+      }, { surfaceOp: 'append' })
+      session.append('step/end', { turn, step: 1 })
+      session.append('turn/end', { turn, reason: { kind: 'completed' } })
+    }
+    session.append('turn/start', { turn: 3 })
+
+    const first = [...session.surface.nodes]
+    await compact.compactRegion(first[0]!, first[1]!, agent(session, MODEL), SIGNAL)
+    // Surface is now [checkpoint, directive 2, assistant bulk 2]; shadowing
+    // all of it must carry BOTH directives — the first inherited through the
+    // prior checkpoint's durable preservation record.
+    const second = [...session.surface.nodes]
+    const result = await compact.compactRegion(
+      second[0]!,
+      second.at(-1)!,
+      agent(session, MODEL),
+      SIGNAL,
+    )
+
+    expect(result.protectedUserMessageCount).toBe(2)
+    const framed = derivedMessageText(session.deriveMessages(), 0)
+    expect(framed).toContain('directive 1')
+    expect(framed).toContain('directive 2')
+  })
+
+  it('declines to compact a span that holds only whitelisted messages', async () => {
+    const compact = service({ auto: false })
+    const session = Session.create(SessionId('whitelist-only'))
+    session.append('turn/start', { turn: 1 })
+    for (const text of ['first directive', 'second directive']) {
+      session.append('user/message', createUserMessage({
+        content: [{ type: 'text', text }],
+        source: { kind: 'user' },
+      }), { surfaceOp: 'append' })
+    }
+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    session.append('turn/start', { turn: 2 })
+    session.append('request/header', {
+      header: { config: { provider: MODEL, model: MODEL } },
+      reason: 'initial',
+    })
+
+    // Pressure qualifies far below any threshold that matters here; the span
+    // itself is the problem — both nodes are protected.
+    const measurement = (compact as unknown as {
+      ctx: { tokenMeter: { measure(s: Session): TokenMeasurement } }
+    }).ctx.tokenMeter.measure(session)
+    expect(selectCompactableRange(session, measurement, 0)).toBeNull()
+
+    // And a direct region transaction over the protected-only span refuses
+    // to summarize the user's own words away.
+    const nodes = [...session.surface.nodes]
+    await expect(compact.compactRegion(nodes[0]!, nodes[1]!, agent(session, MODEL), SIGNAL))
+      .rejects.toThrow('nothing to summarize')
   })
 })

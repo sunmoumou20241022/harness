@@ -1,0 +1,156 @@
+/* TurnActivity: the running turn's live step feed. The header keeps the former
+   one-line status look (shimmer label + clock); the step list below rides a
+   left rail so the rows read as one timeline, newest at the bottom. */
+
+.root {
+  align-self: flex-start;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Header: former TurnStatus visuals — pale brand-blue band sweeping left to
+   right; reduced-motion keeps it static. */
+.header {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  height: 26px;
+  font: var(--dsw-font-s-strong-14);
+  white-space: nowrap;
+  background: linear-gradient(
+    90deg,
+    var(--dsw-static-deepseek-500) 0%,
+    var(--dsw-static-deepseek-500) 40%,
+    var(--dsw-static-deepseek-200) 50%,
+    var(--dsw-static-deepseek-500) 60%,
+    var(--dsw-static-deepseek-500) 100%
+  );
+  background-position: 100% 0;
+  background-size: 250% 100%;
+  background-clip: text;
+  color: transparent;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: dsh-turn-activity-shimmer 1.8s linear infinite;
+}
+
+.headerDot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--dsw-static-deepseek-500);
+  -webkit-text-fill-color: var(--dsw-static-deepseek-500);
+  animation: dsh-turn-activity-pulse 1.2s ease-in-out infinite;
+}
+
+.headerClock {
+  margin-left: 8px;
+  font: var(--dsw-font-xs-13);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-alias-label-caption);
+  -webkit-text-fill-color: var(--dsw-alias-label-caption);
+}
+
+/* Step rail: a hairline under the header dot so the rows hang off one spine. */
+.steps {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-left: 2px;
+  padding-left: 13px;
+  border-left: 1px solid var(--dsw-alias-border-l2);
+}
+
+.more {
+  font: var(--dsw-font-xs-13);
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+/* One step row: glyph + label + single-line summary; the summary ellipsizes
+   so a long command or reasoning line never wraps the feed. */
+.step {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font: var(--dsw-font-xs-13);
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+.glyph {
+  flex: none;
+  width: 14px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+/* The live step carries the primary ink; settled rows recede. */
+.step[data-state='running'] .label {
+  color: var(--dsw-alias-label-primary);
+}
+
+.step[data-state='running'] .glyph {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.label {
+  flex: none;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.summary {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+/* The streaming think tail keeps moving: brand-tinted so the eye finds the
+   current thought first. */
+.step[data-kind='think'][data-state='running'] .summary {
+  color: var(--dsw-alias-label-secondary);
+}
+
+/* In-flight pulse for tool/respond rows (the think row keeps its icon). */
+.pulse {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--dsw-static-deepseek-500);
+  animation: dsh-turn-activity-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes dsh-turn-activity-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.3; }
+}
+
+@keyframes dsh-turn-activity-shimmer {
+  to { background-position: 0 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .header {
+    background-position: 0 0;
+    background-size: 100% 100%;
+    animation: none;
+  }
+  .headerDot,
+  .pulse {
+    animation: none;
+  }
+}

@@ -435,6 +435,13 @@
 - id: tool-todo
   disabled: true
 
+# Working-memory layers are preset-owned, same treatment as tool-todo above.
+- id: memory-store
+  disabled: true
+
+- id: task-anchor
+  disabled: true
+
 - id: tool-web
   disabled: true
 

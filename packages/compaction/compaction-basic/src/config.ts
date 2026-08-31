@@ -39,6 +39,7 @@ const BASIC_COMPACT_CONFIG_KEYS: ReadonlySet<string> = new Set([
   ...POLICY_CONFIG_KEYS,
   'modelPolicies',
   'auto',
+  'protectedSourceKinds',
 ])
 
 /** Complete exact-target override key set. */
@@ -70,6 +71,7 @@ export function resolveConfig(config: BasicCompactionConfig = {}): ResolvedConfi
   if (config.auto !== undefined && typeof config.auto !== 'boolean') {
     throw new Error('BasicCompactionConfig: auto must be a boolean')
   }
+  const protectedSourceKinds = resolveProtectedSourceKinds(config.protectedSourceKinds)
 
   const thresholdRatio = config.thresholdRatio ?? DEFAULT_THRESHOLD_RATIO
   const retention = resolveRetention(config, { retainRatio: DEFAULT_RETAIN_RATIO })
@@ -93,7 +95,33 @@ export function resolveConfig(config: BasicCompactionConfig = {}): ResolvedConfi
     maxOverflowRetries: config.maxOverflowRetries ?? 1,
     modelPolicies,
     auto: config.auto ?? true,
+    protectedSourceKinds,
   })
+}
+
+/**
+ * Validate and normalize the protection whitelist: an array of non-empty
+ * string kinds without duplicates (a duplicate means one deployment row
+ * disagrees with itself — fail loud at load, not mid-compaction).
+ * @param kinds - untrusted configured source kinds.
+ * @returns the deduplicated immutable kind list.
+ */
+function resolveProtectedSourceKinds(kinds: string[] | undefined): readonly string[] {
+  if (kinds === undefined) return []
+  if (!Array.isArray(kinds)) {
+    throw new Error('BasicCompactionConfig: protectedSourceKinds must be an array of source-kind strings')
+  }
+  const seen = new Set<string>()
+  for (const kind of kinds) {
+    if (typeof kind !== 'string' || kind.length === 0) {
+      throw new Error('BasicCompactionConfig: protectedSourceKinds entries must be non-empty strings')
+    }
+    if (seen.has(kind)) {
+      throw new Error(`BasicCompactionConfig: protectedSourceKinds lists "${kind}" more than once`)
+    }
+    seen.add(kind)
+  }
+  return deepFreeze([...kinds])
 }
 
 /**

@@ -66,6 +66,11 @@ export function InputBar({
     [draftImages, input?.imageIds],
   )
   const empty = draft.trim() === '' && attachments.length === 0
+  // Input history navigation: per-instance ring of submitted drafts.
+  // ArrowUp (menu closed) recalls the previous message; ArrowDown moves forward.
+  const historyRef = useRef<string[]>([])
+  const historyIndexRef = useRef<number>(-1)
+  const draftBeforeHistoryRef = useRef<string>('')
   // Transient error banner (machine notices, image-intake rejections, and
   // prompt failures): the seq keys the Toast so an identical repeated message
   // restarts the hold-then-fade cycle instead of reusing the faded one.
@@ -313,7 +318,55 @@ export function InputBar({
       }
     }
     if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
-      if (keyboard.arbitrate(e.key === 'ArrowUp' ? 'up' : 'down', composing) === 'consumed') e.preventDefault()
+      const arbitrated = keyboard.arbitrate(e.key === 'ArrowUp' ? 'up' : 'down', composing)
+      if (arbitrated === 'consumed') {
+        e.preventDefault()
+        return
+      }
+      // Menu is closed (arbitrate returned 'pass'): use ArrowUp/ArrowDown for
+      // input history navigation. ArrowUp goes to previous message; ArrowDown
+      // goes to next. Only trigger when cursor is at the start (Up) or end
+      // (Down) of the textarea, matching terminal history conventions.
+      if (!composing && !machineBusy && !locked) {
+        const el = e.currentTarget
+        const caret = el.selectionStart ?? 0
+        const len = el.value.length
+        const history = historyRef.current
+        if (e.key === 'ArrowUp' && caret === 0 && history.length > 0) {
+          if (historyIndexRef.current === -1) {
+            draftBeforeHistoryRef.current = draft
+            historyIndexRef.current = history.length - 1
+          } else if (historyIndexRef.current > 0) {
+            historyIndexRef.current -= 1
+          } else {
+            return
+          }
+          e.preventDefault()
+          const recalled = history[historyIndexRef.current]
+          if (recalled === undefined) return
+          keyboard.setDraft(recalled, { start: 0, end: 0, insertedLength: recalled.length })
+          restoreCaret(el, 0)
+          return
+        }
+        if (e.key === 'ArrowDown' && caret === len && historyIndexRef.current !== -1) {
+          if (historyIndexRef.current < history.length - 1) {
+            historyIndexRef.current += 1
+            e.preventDefault()
+            const recalled = history[historyIndexRef.current]
+            if (recalled === undefined) return
+            keyboard.setDraft(recalled, { start: 0, end: 0, insertedLength: recalled.length })
+            restoreCaret(el, recalled.length)
+          } else {
+            // Past the end: restore the draft the user was editing.
+            historyIndexRef.current = -1
+            e.preventDefault()
+            const restored = draftBeforeHistoryRef.current
+            keyboard.setDraft(restored, { start: 0, end: 0, insertedLength: restored.length })
+            restoreCaret(el, restored.length)
+          }
+          return
+        }
+      }
       return
     }
     if (e.key === 'Escape') {
@@ -360,6 +413,19 @@ export function InputBar({
       keyboard.steerQueue()
       return
     }
+    // Capture non-empty draft into history before submit.
+    const submitDraft = draft
+    if (submitDraft.trim() !== '') {
+      const history = historyRef.current
+      // Avoid consecutive duplicates.
+      if (history.length === 0 || history[history.length - 1] !== submitDraft) {
+        history.push(submitDraft)
+        // Cap history at 100 entries.
+        if (history.length > 100) history.splice(0, history.length - 100)
+      }
+    }
+    // Reset history navigation index on submit.
+    historyIndexRef.current = -1
     keyboard.submit(resolveSubmitMode(
       running,
       accelerated ? 'accelerated' : 'enter',

@@ -377,6 +377,17 @@
     - id: tool-goal
       name: '@deepseek-ai/dsh-tool-goal'
 
+    # Working-memory layers over goal and todo: the three-tier memory store
+    # (memory_write / memory_search tools plus a step-boundary index header)
+    # and the step anchor that re-injects the current goal and todo progress
+    # before every model step. Both register into the host `tools` registry and
+    # provide no service, so the web preset may re-own them per session.
+    - id: memory-store
+      name: '@deepseek-ai/dsh-memory-store'
+
+    - id: task-anchor
+      name: '@deepseek-ai/dsh-task-anchor'
+
     # Fresh-agent Ralph iteration over a build-time-fixed script.
     - id: tool-ralph
       name: '@deepseek-ai/dsh-tool-ralph'

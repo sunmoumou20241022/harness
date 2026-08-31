@@ -673,6 +673,35 @@ describe('ToolRuntime', () => {
     expect(err.message).toBe('unknown tool "ghost"')
   })
 
+  it('suggests the registered name when a dispatch mistypes it', async () => {
+    const ctx = await setup()
+    ctx.tools.register({ ...echoTool, name: 'searxng_search' })
+
+    const result = await ctx.tools.execute({
+      signal: testToolSignal, callId: CallId('typo'), name: 'searxng_searc', arguments: {},
+    })
+    expect(result.isError).toBe(true)
+    expect(result.error).toEqual({
+      message: 'unknown tool "searxng_searc" — did you mean "searxng_search"?',
+      info: { name: 'ToolNotFoundError', code: 'UNKNOWN_TOOL' },
+    })
+  })
+
+  it('suggests a case-insensitive match and stays bare when nothing is close', async () => {
+    const ctx = await setup()
+    ctx.tools.register(echoTool)
+
+    const cased = await ctx.tools.execute({
+      signal: testToolSignal, callId: CallId('cased'), name: 'ECHO', arguments: {},
+    })
+    expect(cased.error?.message).toBe('unknown tool "ECHO" — did you mean "echo"?')
+
+    const far = await ctx.tools.execute({
+      signal: testToolSignal, callId: CallId('far'), name: 'zzzzzzzzzz', arguments: {},
+    })
+    expect(far.error?.message).toBe('unknown tool "zzzzzzzzzz"')
+  })
+
   it('lets a tools/pre-execute listener deny a call (permission pattern)', async () => {
     const ctx = await setup()
     ctx.tools.register(echoTool)

@@ -35,7 +35,11 @@ import type {
 
 const MODEL = 'mock'
 const SIGNAL = new AbortController().signal
-const PROMPT = 'older conversation history '.repeat(60)
+// The user's prompt is a SHORT directive — whitelisted from summarization —
+// while each turn's assistant answer carries the compactable bulk.
+const PROMPT = 'summarize the older exchange'
+/** Assistant bulk that makes the older history worth a checkpoint. */
+const ANSWER_BODY = 'older conversation history '.repeat(60)
 
 /** A summarizer under test control: it can block, fail, or mutate mid-call. */
 class GatedCompactionEngine extends BasicCompactionEngine {
@@ -68,6 +72,8 @@ class GatedCompactionEngine extends BasicCompactionEngine {
 
 /** One text answer per request, with a context window large enough to avoid pressure. */
 class TextAdapter extends LlmAdapter {
+  /** Text streamed for the next call; tests flip it between seeded turns. */
+  answer = ANSWER_BODY
   readonly requests: Message[][] = []
 
   override resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
@@ -82,7 +88,7 @@ class TextAdapter extends LlmAdapter {
   override async * stream(options: { messages: readonly Message[] }): AsyncIterable<StreamChunk> {
     this.requests.push([...options.messages])
     yield { type: 'block-start', index: 0, blockType: 'text' }
-    yield { type: 'block-end', index: 0, block: { type: 'text', text: 'answer' } }
+    yield { type: 'block-end', index: 0, block: { type: 'text', text: this.answer } }
     yield { type: 'finish', reason: { kind: 'stop' } }
   }
 }
@@ -124,13 +130,19 @@ async function loopHarness(): Promise<LoopHarness> {
   return { ctx, agent, compact, adapter, log }
 }
 
-/** Drive one real turn so the closed history holds a compactable older span. */
+/** Drive two real turns so the closed history holds a compactable older span. */
 async function seedHistory(harness: LoopHarness): Promise<void> {
-  harness.agent.followup(createUserMessage({
-    content: [{ type: 'text', text: PROMPT }],
-    source: { kind: 'user' },
-  }))
-  await harness.agent.whenIdle()
+  // The FIRST turn's long answer is the compactable bulk; the second turn's
+  // short answer stays in the retained tail, so the post-compaction request
+  // proves the bulk left while the tail survived.
+  for (const answer of [ANSWER_BODY, 'answer']) {
+    harness.adapter.answer = answer
+    harness.agent.followup(createUserMessage({
+      content: [{ type: 'text', text: PROMPT }],
+      source: { kind: 'user' },
+    }))
+    await harness.agent.whenIdle()
+  }
   harness.log.length = 0
 }
 
@@ -175,7 +187,7 @@ function closedConversation(turns = 2, lastTurnNumber = turns): Session {
     const turn = index === turns ? lastTurnNumber : index
     session.append('turn/start', { turn })
     session.append('user/message', createUserMessage({
-      content: [{ type: 'text', text: `${PROMPT} ${turn}` }],
+      content: [{ type: 'text', text: `user directive ${turn}` }],
       source: { kind: 'user' },
     }), { surfaceOp: 'append' })
     session.append('step/start', { turn, step: 1 })
@@ -189,7 +201,7 @@ function closedConversation(turns = 2, lastTurnNumber = turns): Session {
       turn,
       step: 1,
       message: createAssistantMessage({
-        content: [{ type: 'text', text: `answer ${turn}` }],
+        content: [{ type: 'text', text: `${ANSWER_BODY} ${turn}` }],
         source: { provider: MODEL, model: MODEL },
       }),
     }, { surfaceOp: 'append' })
@@ -253,7 +265,7 @@ describe('compactNow through the real loop', () => {
     await new Promise<void>((resolve) => { setTimeout(resolve, 5) })
 
     expect(agent.status).toBe('idle')
-    expect(adapter.requests).toHaveLength(1)
+    expect(adapter.requests).toHaveLength(2)
     expect(log).toEqual(['compaction/start:null'])
 
     gate.resolve()
@@ -270,13 +282,17 @@ describe('compactNow through the real loop', () => {
     expect(summary).toBeLessThan(end)
     expect(end).toBeLessThan(flush)
     expect(flush).toBeLessThan(nextTurn)
-    expect(adapter.requests).toHaveLength(2)
-    const second = (adapter.requests[1] ?? []).map(message => message.content
+    expect(adapter.requests).toHaveLength(3)
+    const afterCompaction = (adapter.requests[2] ?? []).map(message => message.content
       .map(block => block.type === 'text' ? block.text : '')
       .join(''))
-    expect(second[0]).toContain('checkpoint')
-    expect(second.at(-1)).toBe('after compaction')
-    expect(second.some(text => text.includes(PROMPT))).toBe(false)
+    expect(afterCompaction[0]).toContain('checkpoint')
+    expect(afterCompaction.at(-1)).toBe('after compaction')
+    // The compacted span's assistant bulk is gone; only the checkpoint (with
+    // the preserved short directives) and the retained tail remain.
+    expect(afterCompaction.some(text => text.includes(ANSWER_BODY))).toBe(false)
+    // Whitelisted directives ride the checkpoint verbatim.
+    expect(afterCompaction[0]).toContain(PROMPT)
   })
 
   it('keeps context injected during summarization pending for the next step', async () => {
@@ -351,7 +367,7 @@ describe('compactNow through the real loop', () => {
     expect(compact.calls).toHaveLength(0)
 
     await agent.whenIdle()
-    expect(adapter.requests).toHaveLength(2)
+    expect(adapter.requests).toHaveLength(3)
     expect(agent.session.events.some(event => event.type === 'compaction/start')).toBe(false)
   })
 
@@ -374,7 +390,7 @@ describe('compactNow through the real loop', () => {
       source: { kind: 'user' },
     }))
     await agent.whenIdle()
-    expect(adapter.requests).toHaveLength(2)
+    expect(adapter.requests).toHaveLength(3)
   })
 })
 
@@ -671,12 +687,21 @@ describe('compactNow transaction and failure classification', () => {
   it('compacts a session with no durable turn boundary without creating one', async () => {
     const { compact } = detachedService()
     const session = Session.create(SessionId('turnless'))
-    for (const text of [PROMPT, 'recent tail']) {
-      session.append('user/message', createUserMessage({
-        content: [{ type: 'text', text }],
-        source: { kind: 'user' },
-      }), { surfaceOp: 'append' })
-    }
+    session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: PROMPT }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    // Non-whitelisted bulk: a session holding only the user's own words has
+    // nothing left to summarize without losing them verbatim, so the seed
+    // needs one compactable non-user message.
+    session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'injected history '.repeat(120) }],
+      source: { kind: 'plugin', plugin: 'test' },
+    }), { surfaceOp: 'append' })
+    session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'recent tail' }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
     const agent = fakeAgent(session, () => () => undefined)
 
     const result = await compact.compactNow(agent, SIGNAL)

@@ -40,6 +40,13 @@ export interface BasicCompactionConfig extends CompactionPolicyConfig {
   modelPolicies?: ModelCompactPolicyConfig[]
   /** Enable automatic step-boundary pressure and overflow-recovery listeners. Defaults to `true`. */
   auto?: boolean
+  /**
+   * Additional user-message source kinds whitelisted from summarization, on
+   * top of the always-protected human `user` kind. A listed kind's messages
+   * survive compaction verbatim, exactly like the user's own words, and chain
+   * across compaction generations. Defaults to none.
+   */
+  protectedSourceKinds?: string[]
 }
 
 /** Exactly one validated retention form. */
@@ -61,6 +68,7 @@ interface ResolvedPolicyFields {
 export type ResolvedConfig = ResolvedPolicyFields & ResolvedRetention & {
   readonly modelPolicies: readonly Readonly<ModelCompactPolicyConfig>[]
   readonly auto: boolean
+  readonly protectedSourceKinds: readonly string[]
 }
 
 /** Fully merged policy for one routed conversation target, before capacity scaling. */

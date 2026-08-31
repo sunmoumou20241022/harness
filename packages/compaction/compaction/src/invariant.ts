@@ -56,7 +56,8 @@ function validateSourceCommandId(
 /** Validate one replacement checkpoint against its open compaction transaction. */
 function validateCheckpoint(
   trace: SessionTrace,
-  event: SessionEvent<'user/message'>,
+  event: SessionEvent<'user/message'> & { surfaceOp: { op: 'replace'; start: number; end: number } },
+  events: readonly SessionEvent[],
   fail: InvariantFailure,
 ): void {
   const source = event.data.source as typeof event.data.source & Partial<CompactionCheckpointSource>
@@ -70,6 +71,36 @@ function validateCheckpoint(
     fail(`compaction checkpoint id ${source.compactionId} does not match compaction/start id ${open.compactionId}`)
   }
   validateSourceCommandId('compaction checkpoint', source.sourceCommandId, open.sourceCommandId, fail)
+
+  const sourceSeqs = event.sourceEventSeqs
+  if (sourceSeqs === undefined || sourceSeqs.length < 2) {
+    fail('compaction checkpoint sourceEventSeqs must cite compaction/start and compaction/summary')
+  }
+  if (sourceSeqs[0] !== open.startSeq) {
+    fail(`compaction checkpoint sourceEventSeqs[0] ${String(sourceSeqs[0])} does not match compaction/start seq ${open.startSeq}`)
+  }
+  const summarySeq = sourceSeqs[1]
+  const summaryEvent = summarySeq === undefined ? undefined : events[summarySeq]
+  if (summaryEvent === undefined || summaryEvent.type !== 'compaction/summary') {
+    fail('compaction checkpoint sourceEventSeqs[1] must identify its compaction/summary')
+  }
+  if (summaryEvent !== undefined && summaryEvent.type === 'compaction/summary') {
+    if (summaryEvent.data.compactionId !== source.compactionId) {
+      fail(`compaction checkpoint cited summary id ${summaryEvent.data.compactionId} does not match checkpoint id ${source.compactionId}`)
+    }
+    if (summarySeq !== event.seq - 1) {
+      fail('compaction checkpoint must immediately follow its compaction/summary')
+    }
+    if (event.surfaceOp.start !== summaryEvent.data.shadowedRange.start
+      || event.surfaceOp.end !== summaryEvent.data.shadowedRange.end) {
+      fail('compaction checkpoint replacement range must match its compaction/summary shadowedRange')
+    }
+    const shadowedSeqs = sourceSeqs.slice(2)
+    if (shadowedSeqs.length !== summaryEvent.data.shadowedSeqs.length
+      || shadowedSeqs.some((seq, index) => seq !== summaryEvent.data.shadowedSeqs[index])) {
+      fail('compaction checkpoint sourceEventSeqs after the lifecycle events must match its compaction/summary shadowedSeqs')
+    }
+  }
 }
 
 /** Compaction starts still unmatched when a later seed boundary made them stale. */
@@ -135,17 +166,51 @@ function validateOwner(
   if (owner !== openTurn) fail(`${eventType} names turn ${owner} but open turn is ${openTurn}`)
 }
 
+/** Resolve the original user-message leaves a summary may preserve from its current shadowed surface. */
+function preservableUserMessageSeqs(
+  events: readonly SessionEvent[],
+  shadowedSeqs: readonly number[],
+): ReadonlySet<number> {
+  const leaves = new Set<number>()
+  for (const shadowedSeq of shadowedSeqs) {
+    const shadowed = events[shadowedSeq]
+    if (shadowed === undefined || shadowed.type !== 'user/message') continue
+    if (!isCompactCheckpointSource(shadowed.data.source)) {
+      leaves.add(shadowedSeq)
+      continue
+    }
+
+    // A checkpoint replaces the previous surface generation. Its producing
+    // summary carries the original protected leaves, so a later summary may
+    // name those leaves even though only this checkpoint is directly shadowed.
+    const checkpointSource = shadowed.data.source as typeof shadowed.data.source & Partial<CompactionCheckpointSource>
+    const summarySeq = shadowed.sourceEventSeqs?.[1]
+    const summaryEvent = summarySeq === undefined ? undefined : events[summarySeq]
+    if (summaryEvent === undefined
+      || summaryEvent.type !== 'compaction/summary'
+      || summaryEvent.data.compactionId !== checkpointSource.compactionId) continue
+    for (const protectedSeq of summaryEvent.data.protectedUserMessageSeqs ?? []) {
+      const original = events[protectedSeq]
+      if (original?.type === 'user/message' && !isCompactCheckpointSource(original.data.source)) {
+        leaves.add(protectedSeq)
+      }
+    }
+  }
+  return leaves
+}
+
 /** Validate one compaction event without advancing committed trace state. */
 function validateCompactionEvent(
   trace: SessionTrace,
   event: SessionEvent,
+  events: readonly SessionEvent[],
   fail: InvariantFailure,
 ): CompactionTransition | undefined {
   if (event.type === 'session/end-seed') return { kind: 'end-seed' }
   if (event.type === 'user/message'
     && isReplacementSurfaceEvent(event)
     && isCompactCheckpointSource(event.data.source)) {
-    validateCheckpoint(trace, event, fail)
+    validateCheckpoint(trace, event, events, fail)
     return undefined
   }
   if (event.type !== 'compaction/start' && event.type !== 'compaction/summary' && event.type !== 'compaction/end') {
@@ -189,6 +254,39 @@ function validateCompactionEvent(
     }
     if (!Number.isSafeInteger(event.data.shadowedTokenCount) || event.data.shadowedTokenCount < 0) {
       fail('compaction/summary shadowedTokenCount must be a non-negative safe integer')
+    }
+    const protectedSeqs = event.data.protectedUserMessageSeqs
+    if (protectedSeqs !== undefined) {
+      // Surface order is not numeric order (a prior replacement node carries a
+      // high seq at an early position), so order is not asserted here. Direct
+      // protected messages are current nodes; inherited messages are original
+      // leaves named by a shadowed checkpoint's producing summary.
+      if (!Array.isArray(protectedSeqs) || protectedSeqs.length === 0) {
+        fail('compaction/summary protectedUserMessageSeqs must be a non-empty array when present')
+      } else {
+        const preservable = preservableUserMessageSeqs(events, seqs)
+        const seen = new Set<number>()
+        for (const seq of protectedSeqs) {
+          if (!Number.isSafeInteger(seq) || seq < 0) {
+            fail('compaction/summary protectedUserMessageSeqs must contain non-negative safe integers')
+            break
+          }
+          if (seen.has(seq)) {
+            fail(`compaction/summary protectedUserMessageSeqs entry ${seq} is repeated`)
+            break
+          }
+          if (!preservable.has(seq)) {
+            fail(`compaction/summary protectedUserMessageSeqs entry ${seq} is not a user-message leaf reachable from the shadowed surface`)
+            break
+          }
+          seen.add(seq)
+        }
+      }
+    }
+    const protectedTokenCount = event.data.protectedTokenCount
+    if (protectedTokenCount !== undefined
+      && (!Number.isSafeInteger(protectedTokenCount) || protectedTokenCount < 0)) {
+      fail('compaction/summary protectedTokenCount must be a non-negative safe integer')
     }
     return {
       kind: 'summary',
@@ -262,7 +360,7 @@ const install: InvariantInstaller = Object.assign((ctx: Context, fail: Invariant
       ) {
         validateTurnBoundary(trace, event, fail)
       }
-      const transition = validateCompactionEvent(trace, event, fail)
+      const transition = validateCompactionEvent(trace, event, session.events, fail)
       if (transition !== undefined) trace.compaction = applyCompactionTransition(transition)
       applyTurnBoundary(trace, event)
     }
@@ -291,7 +389,7 @@ const install: InvariantInstaller = Object.assign((ctx: Context, fail: Invariant
     const [session, event] = args as [Session, SessionEvent]
     const trace = traceFor(session)
     validateTurnBoundary(trace, event, fail)
-    const transition = validateCompactionEvent(trace, event, fail)
+    const transition = validateCompactionEvent(trace, event, session.events, fail)
     if (transition !== undefined) staged.set(event, { session, transition })
   }, { global: true })
 }, { inject: ['sessions'] })

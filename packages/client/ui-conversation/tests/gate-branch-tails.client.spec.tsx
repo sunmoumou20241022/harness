@@ -59,7 +59,7 @@ function snapshotBase(): ConversationSnapshot {
 }
 
 describe('render branch tails', () => {
-  it('AssistantMarkdown reasoning row is ok-state when not the streaming tail', () => {
+  it('AssistantMarkdown keeps earlier reasoning out of the transcript while the text still streams', () => {
     const view = render(
       <AssistantMarkdown
         t={t}
@@ -68,8 +68,11 @@ describe('render branch tails', () => {
         renderMessageImages={renderMessageImages}
       />,
     )
-    // reasoning at index 0 with a later block: running is false → ok state.
-    expect(view.container.querySelector('[data-state="ok"]')).not.toBeNull()
+    // Live think belongs to the activity feed: no Think row while streaming,
+    // while the streaming text itself still renders in place.
+    expect(view.queryByText('Think')).toBeNull()
+    expect(view.queryByText('done thinking')).toBeNull()
+    expect(view.getByText('answer')).toBeTruthy()
   })
 
   it('StatsLine falls back to window-node counts and drops every token group without projections', () => {
@@ -100,7 +103,7 @@ describe('render branch tails', () => {
     expect(view.container.textContent).toBe('2 轮 · 3 步')
   })
 
-  it('AssistantMarkdown reasoning as the streaming tail renders the running ring', () => {
+  it('AssistantMarkdown reasoning as the streaming tail renders nothing at all', () => {
     const view = render(
       <AssistantMarkdown
         t={t}
@@ -109,7 +112,10 @@ describe('render branch tails', () => {
         renderMessageImages={renderMessageImages}
       />,
     )
-    expect(view.container.querySelector('[data-state="running"]')).not.toBeNull()
+    // Mid-think: the feed owns the display, so the transcript paints no
+    // shell — not even an empty root div in the flow.
+    expect(view.container.textContent).toBe('')
+    expect(view.container.querySelector('[class*="root"]')).toBeNull()
   })
 
   it('DetailsPanel title falls to 详情 when the selection has no toolName and no material', () => {

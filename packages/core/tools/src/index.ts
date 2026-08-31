@@ -51,6 +51,30 @@ import { renderToolsSdkPy } from './py-types.ts'
 const COLLAPSE_SECTION_ORDER = 99
 
 /**
+ * Prompt order of the tool-outcome transparency statement: before the collapse
+ * rule and the 100-199 per-tool guidance band. It governs EVERY tool the model
+ * can call, including MCP-bridged ones whose guidance lives on the server and
+ * never reaches this prompt, so it belongs to the runtime rather than to any
+ * one tool's section.
+ */
+const TRANSPARENCY_SECTION_ORDER = 98
+
+/**
+ * The model-facing statement of tool-outcome transparency. A tool failure or
+ * an empty result set that the model silently papers over — answering from
+ * memory as if a search had succeeded — is the one failure mode invisible to
+ * the user: the durable log shows a green result, the UI shows no error, and
+ * only the answer is wrong. Naming the behavior here makes the honest path the
+ * instructed one.
+ */
+const TOOL_TRANSPARENCY_INSTRUCTION = [
+  'Be transparent about every tool outcome that affects your answer.',
+  'If a tool call fails, tell the user it failed and why before continuing or answering.',
+  'If a search or query tool returns no results, say so explicitly — never answer from memory as if the search had succeeded.',
+  'If a call is rejected as an unknown tool with a suggested name, retry once with the suggested name.',
+].join(' ')
+
+/**
  * The model-facing statement of the `code` collapse. Names the consequence
  * (the call fails) and the route (inside the program), because a rule the
  * model can only discover by being denied is one it corrects too late.
@@ -497,16 +521,71 @@ export class ToolNotFoundError extends HarnessError {
    * @param reachableFrom - how the model reaches this tool instead, when the
    *   name IS visible and only the presentation denies calling it directly.
    *   Omitted for a name that is registered nowhere.
+   * @param suggestions - registered names close to the requested one, when the
+   *   name resolves nowhere. The model self-corrects in one retry instead of
+   *   re-guessing blind, and the durable error row carries the correction.
    */
-  constructor(toolName: string, reachableFrom?: string) {
+  constructor(toolName: string, reachableFrom?: string, suggestions?: readonly string[]) {
     super(
       reachableFrom === undefined
-        ? `unknown tool "${toolName}"`
+        ? `unknown tool "${toolName}"${suggestionSuffix(suggestions)}`
         : `unknown tool "${toolName}": ${reachableFrom}`,
       'UNKNOWN_TOOL',
     )
     this.name = 'ToolNotFoundError'
   }
+}
+
+/** Render the "did you mean" tail for unknown-tool suggestions; empty when none. */
+function suggestionSuffix(suggestions: readonly string[] | undefined): string {
+  if (suggestions === undefined || suggestions.length === 0) return ''
+  const quoted = suggestions.map(name => `"${name}"`).join(' or ')
+  return ` — did you mean ${quoted}?`
+}
+
+/**
+ * Rank registered names against an unresolvable request: case-insensitive
+ * equality first, then substring containment (min length 3 so short scraps do
+ * not match everything), then bounded Levenshtein distance. Pure and
+ * dependency-free; at most three names survive.
+ */
+function suggestToolNames(requested: string, candidates: readonly string[]): string[] {
+  const lower = requested.toLowerCase()
+  const scored: { name: string; rank: number; distance: number }[] = []
+  for (const name of candidates) {
+    const nameLower = name.toLowerCase()
+    if (nameLower === lower) {
+      scored.push({ name, rank: 0, distance: 0 })
+      continue
+    }
+    if (lower.length >= 3 && nameLower.length >= 3
+      && (nameLower.includes(lower) || lower.includes(nameLower))) {
+      scored.push({ name, rank: 1, distance: Math.abs(name.length - requested.length) })
+      continue
+    }
+    const budget = requested.length <= 4 ? 1 : requested.length <= 8 ? 2 : 3
+    const distance = levenshteinDistance(lower, nameLower)
+    if (distance <= budget) scored.push({ name, rank: 2, distance })
+  }
+  scored.sort((a, b) => a.rank - b.rank || a.distance - b.distance || a.name.localeCompare(b.name))
+  return scored.slice(0, 3).map(scored => scored.name)
+}
+
+/** Two-row Levenshtein edit distance between two lowercase names. */
+function levenshteinDistance(a: string, b: string): number {
+  if (a === b) return 0
+  if (a.length === 0) return b.length
+  if (b.length === 0) return a.length
+  let previous = Array.from({ length: b.length + 1 }, (_, i) => i)
+  for (let i = 1; i <= a.length; i++) {
+    const current = [i]
+    for (let j = 1; j <= b.length; j++) {
+      const substitution = previous[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1)
+      current[j] = Math.min(previous[j]! + 1, current[j - 1]! + 1, substitution)
+    }
+    previous = current
+  }
+  return previous[b.length]!
 }
 
 /** Thrown when a tool body or post-policy value violates its declared output. */
@@ -830,6 +909,14 @@ export class ToolRuntime extends Service {
     this.defaultMode = config.mode ?? 'native'
     this.maxParallelSubCalls = resolveMaxParallelSubCalls(config.maxParallelSubCalls)
     ctx.systemPrompt.tools(context => this.wireSchemas(context.scope))
+    // Unconditional: outcome transparency governs every callable tool in every
+    // presentation mode, MCP-bridged tools included (their guidance, if any,
+    // lives on the server side and never reaches this prompt).
+    ctx.systemPrompt.section({
+      name: 'tools:transparency',
+      order: TRANSPARENCY_SECTION_ORDER,
+      text: TOOL_TRANSPARENCY_INSTRUCTION,
+    })
     if (this.defaultMode !== 'native') {
       ctx.systemPrompt.section(this.collapseSection())
       ctx.systemPrompt.section(this.sdkSection())
@@ -1226,6 +1313,22 @@ export class ToolRuntime extends Service {
   }
 
   /**
+   * Names the model could actually call for this dispatch shape — the
+   * suggestion candidates for an unresolvable name. Collapsed names are
+   * excluded so a suggestion never names a call that can only deny again.
+   * @param scope - the calling agent's scope, or undefined for the global view.
+   * @param nested - whether the failed call was a transport sub-dispatch.
+   * @returns callable visible names, unordered.
+   */
+  private callableNamesFor(scope: ScopeKey | undefined, nested: boolean): string[] {
+    const names: string[] = []
+    for (const name of this.view(scope).visible.keys()) {
+      if (!this.collapses(name, scope, nested)) names.push(name)
+    }
+    return names
+  }
+
+  /**
    * Project visible definitions onto the allowlisted model-facing schema fields,
    * excluding execution and presentation callbacks.
    * @param scope - the viewing scope (the agent); omitted = the global view.
@@ -1544,7 +1647,13 @@ export class ToolRuntime extends Service {
     exec.signal = signal
     try {
       const tool = this.resolveExecution(exec.name, exec.agent, exec.parent !== undefined)
-      if (!tool) throw new ToolNotFoundError(exec.name)
+      if (!tool) {
+        throw new ToolNotFoundError(
+          exec.name,
+          undefined,
+          suggestToolNames(exec.name, this.callableNamesFor(exec.agent, exec.parent !== undefined)),
+        )
+      }
       state.bodyInvoked = true
       const returned = await tool.execute(exec.arguments, exec)
       const result = this.createSuccessResult(exec, tool, returned)

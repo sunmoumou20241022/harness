@@ -112,15 +112,32 @@ function canOpenExternally(value: string): boolean {
   }
 }
 
+/**
+ * Open an external URL in Google Chrome on macOS; fall back to the system
+ * default browser when Chrome is missing or the platform `open` fails.
+ * Other platforms keep the default-browser behavior.
+ */
+function openExternally(url: string): void {
+  if (process.platform === 'darwin') {
+    const child = spawn('open', ['-a', 'Google Chrome', url], { stdio: 'ignore' })
+    child.once('error', () => void shell.openExternal(url))
+    child.once('exit', code => {
+      if (code !== 0) void shell.openExternal(url)
+    })
+    return
+  }
+  void shell.openExternal(url)
+}
+
 function protectNavigation(webContents: WebContents): void {
   webContents.on('will-navigate', (event, url) => {
     if (isHarnessUrl(url)) return
     event.preventDefault()
-    if (canOpenExternally(url)) void shell.openExternal(url)
+    if (canOpenExternally(url)) openExternally(url)
   })
   webContents.setWindowOpenHandler(({ url }) => {
     if (isHarnessUrl(url)) return { action: 'allow' }
-    if (canOpenExternally(url)) void shell.openExternal(url)
+    if (canOpenExternally(url)) openExternally(url)
     return { action: 'deny' }
   })
 }

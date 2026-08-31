@@ -7,7 +7,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { contentHasImage, createUserMessage, BlockAssembler, LlmError } from '@deepseek-ai/dsh-llm'
 import type {
-  ContentBlock, FinishReason, GenerateOptions, Message, TokenUsage, ToolSchema,
+  ContentBlock, FinishReason, GenerateOptions, Message, TokenUsage, ToolSchema, UserMessage,
 } from '@deepseek-ai/dsh-llm'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 
@@ -20,6 +20,17 @@ interface SummaryConfig {
 /** Tags wrapping the structured summary inside the landed checkpoint node. */
 const SUMMARY_OPEN_TAG = '<compacted-summary>'
 const SUMMARY_CLOSE_TAG = '</compacted-summary>'
+
+/** Tags wrapping the verbatim user messages a checkpoint carries alongside the summary. */
+const PRESERVED_OPEN_TAG = '<preserved-user-messages>'
+const PRESERVED_CLOSE_TAG = '</preserved-user-messages>'
+/** Per-message wrapper inside {@link PRESERVED_OPEN_TAG}, keeping adjacent messages unambiguous. */
+const PRESERVED_MESSAGE_OPEN_TAG = '<user-message>'
+const PRESERVED_MESSAGE_CLOSE_TAG = '</user-message>'
+
+/** Lead line explaining the preserved block: the user's own words, still in force. */
+const PRESERVED_PREAMBLE =
+  'The user\'s messages below are preserved verbatim and remain fully in force.'
 
 /**
  * The summarization directive, delivered as the FINAL user message after the
@@ -182,16 +193,38 @@ export async function summarizeWithLlm(
 }
 
 /**
- * Wrap raw summary blocks in the durable checkpoint framing.
+ * Wrap raw summary blocks in the durable checkpoint framing, optionally
+ * followed by whitelisted user messages carried verbatim.
+ *
+ * The surface `replace` primitive swaps the shadowed span for exactly one
+ * node, so protected user messages cannot survive compaction as separate
+ * surface nodes — their content blocks ride inside the checkpoint message,
+ * byte-for-byte, wrapped in tags that keep each original message
+ * unambiguous. Callers must price the returned content (summary plus
+ * preserved blocks) against the shadowed span before committing.
+ *
  * @param summary - safe text-only model output.
+ * @param preserved - whitelisted user messages from the shadowed span, in surface order; default none.
  * @returns content for the synthesized replacement user message.
  */
-export function frameSummary(summary: readonly ContentBlock[]): ContentBlock[] {
-  return [
+export function frameSummary(
+  summary: readonly ContentBlock[],
+  preserved: readonly UserMessage[] = [],
+): ContentBlock[] {
+  const blocks: ContentBlock[] = [
     { type: 'text', text: `${CHECKPOINT_PREAMBLE}\n\n${SUMMARY_OPEN_TAG}` },
     ...summary,
     { type: 'text', text: SUMMARY_CLOSE_TAG },
   ]
+  if (preserved.length === 0) return blocks
+  blocks.push({ type: 'text', text: `${PRESERVED_PREAMBLE}\n\n${PRESERVED_OPEN_TAG}` })
+  for (const message of preserved) {
+    blocks.push({ type: 'text', text: PRESERVED_MESSAGE_OPEN_TAG })
+    blocks.push(...message.content)
+    blocks.push({ type: 'text', text: PRESERVED_MESSAGE_CLOSE_TAG })
+  }
+  blocks.push({ type: 'text', text: PRESERVED_CLOSE_TAG })
+  return blocks
 }
 
 /** Map a terminal summarization finish to its fail-closed error. */

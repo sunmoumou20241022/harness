@@ -177,11 +177,13 @@ describe('web e2e: lifecycle & chrome (workspace flow / reload / dark mode)', ()
       try {
         await input.press('Enter')
         if (MODE !== 'record') {
-          const liveTail = page.locator('[data-variant="think"][data-state="running"] [data-follow-end]')
-          await expect.poll(async () => await liveTail.evaluate(element => (
-            element.scrollWidth > element.clientWidth
-              && element.scrollLeft >= element.scrollWidth - element.clientWidth - 1
-          )), { timeout: 10_000, interval: 10 }).toBe(true)
+          // Live think belongs to the turn activity feed: while the message
+          // streams, the transcript paints no Think row — the feed's running
+          // think step carries the live display (unit specs pin the hidden
+          // transcript side; here we pin the visible feed side).
+          const feedThink = page.locator('[data-kind="think"][data-state="running"]')
+          await expect.poll(async () => await feedThink.count(), { timeout: 10_000, interval: 10 })
+            .toBeGreaterThanOrEqual(1)
         }
         return await settled
       } finally {

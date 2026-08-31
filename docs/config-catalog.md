@@ -480,6 +480,13 @@ export interface BasicCompactionConfig extends CompactionPolicyConfig {
   modelPolicies?: ModelCompactPolicyConfig[]
   /** Enable automatic step-boundary pressure and overflow-recovery listeners. Defaults to `true`. */
   auto?: boolean
+  /**
+   * Additional user-message source kinds whitelisted from summarization, on
+   * top of the always-protected human `user` kind. A listed kind's messages
+   * survive compaction verbatim, exactly like the user's own words, and chain
+   * across compaction generations. Defaults to none.
+   */
+  protectedSourceKinds?: string[]
 }
 
 /** Policy fields shared by the default policy and exact model overrides. */
@@ -1405,6 +1412,39 @@ export interface ReconnectConfig {
 
 Source: [`packages/mcp/mcp-client/src/index.ts:98`](../packages/mcp/mcp-client/src/index.ts)
 
+<a id="deepseek-aidsh-memory-store"></a>
+
+## `@deepseek-ai/dsh-memory-store`
+
+Requires: `tools`
+
+```ts config-catalog
+/** Plugin configuration. */
+export interface Config {
+  /** Whether to inject the memory index before each step. Default: true. */
+  injectIndex?: boolean
+  /** Maximum number of entries returned by memory_search. Default: 10. */
+  maxSearchResults?: number
+  /**
+   * Persist project- and global-tier memories under the harness home so later
+   * sessions can recall them. Default: true. Session tier never touches disk.
+   */
+  persist?: boolean
+  /**
+   * Built-in vector embedder activating the fuzzy half of hybrid search.
+   * "ngram" (default) uses the dependency-free character n-gram embedder — no
+   * network or model — to recover typos and overlapping phrases the exact
+   * lexical half misses; "none" selects lexical-only search. A programmatic
+   * {@link MemoryStoreServices} embedder always wins over this setting.
+   */
+  embedder?: 'ngram' | 'none'
+  /** Explicit harness-home override; defaults to `$DSH_HOME` or `~/.dsh`. */
+  dshHome?: string
+}
+```
+
+Source: [`packages/context/memory-store/src/index.ts:166`](../packages/context/memory-store/src/index.ts)
+
 <a id="deepseek-aidsh-message-feedback"></a>
 
 ## `@deepseek-ai/dsh-message-feedback`
@@ -1969,7 +2009,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/skill/skill/src/index.ts:279`](../packages/skill/skill/src/index.ts)
+Source: [`packages/skill/skill/src/index.ts:317`](../packages/skill/skill/src/index.ts)
 
 <a id="deepseek-aidsh-skill-filesystem"></a>
 
@@ -1982,6 +2022,14 @@ Requires: `skills`
 export interface Config {
   /** Unique provider name. Defaults to `local`. */
   providerName?: string
+  /**
+   * Whether this mount publishes the process-global `skillEditor` service.
+   * Host-composition mounts keep the default; agent-preset mounts must set
+   * `editor: false` — a preset row publishing a service outside an `isolate`
+   * realm fails the mount, and per-session editors would shadow the host
+   * instance the api-proxy reads.
+   */
+  editor?: boolean
   /** Whether project and user roots are included around custom roots. */
   includeDefaultRoots?: boolean
   /** DeepSeek Harness config root. Defaults to `$DSH_HOME` or `~/.dsh`. */
@@ -2007,7 +2055,7 @@ export interface Config {
 }
 ```
 
-Source: [`packages/skill/skill-filesystem/src/index.ts:49`](../packages/skill/skill-filesystem/src/index.ts)
+Source: [`packages/skill/skill-filesystem/src/index.ts:53`](../packages/skill/skill-filesystem/src/index.ts)
 
 <a id="deepseek-aidsh-spill-local"></a>
 
@@ -2375,6 +2423,24 @@ export interface Config {
 ```
 
 Source: [`packages/core/system-prompt/src/index.ts:186`](../packages/core/system-prompt/src/index.ts)
+
+<a id="deepseek-aidsh-task-anchor"></a>
+
+## `@deepseek-ai/dsh-task-anchor`
+
+```ts config-catalog
+/** Deployment policy for the task-anchor plugin. */
+export interface TaskAnchorConfig {
+  /** Inject the anchor every N model steps. Default: 1 (every step). */
+  readonly injectEverySteps?: number
+  /** Maximum todo lines shown per status group before an overflow marker. Default: 6. */
+  readonly maxTodoLines?: number
+  /** Whether to append the drift reminder line. Default: true. */
+  readonly reminder?: boolean
+}
+```
+
+Source: [`packages/context/task-anchor/src/types.ts:22`](../packages/context/task-anchor/src/types.ts)
 
 <a id="deepseek-aidsh-terminal-bash"></a>
 
@@ -2955,7 +3021,7 @@ export interface Config {
 export type ToolPresentationMode = 'native' | 'code' | 'both'
 ```
 
-Source: [`packages/core/tools/src/index.ts:654`](../packages/core/tools/src/index.ts)
+Source: [`packages/core/tools/src/index.ts:733`](../packages/core/tools/src/index.ts)
 
 <a id="deepseek-aidsh-typert-loader"></a>
 
@@ -3221,6 +3287,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 - `@deepseek-ai/dsh-client-ui-sidebar` ([`packages/client/ui-sidebar/src/index.ts`](../packages/client/ui-sidebar/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-skill` ([`packages/client/ui-skill/src/index.ts`](../packages/client/ui-skill/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-subagent` ([`packages/client/ui-subagent/src/index.ts`](../packages/client/ui-subagent/src/index.ts))
+- `@deepseek-ai/dsh-client-ui-task-surface` ([`packages/client/ui-task-surface/src/index.ts`](../packages/client/ui-task-surface/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-theme` ([`packages/client/ui-theme/src/index.ts`](../packages/client/ui-theme/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-tool` ([`packages/client/ui-tool/src/index.ts`](../packages/client/ui-tool/src/index.ts))
 - `@deepseek-ai/dsh-client-ui-trajectory` ([`packages/client/ui-trajectory/src/index.ts`](../packages/client/ui-trajectory/src/index.ts))
@@ -3251,6 +3318,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 - `@deepseek-ai/dsh-subagent` ([`packages/subagent/subagent/src/index.ts`](../packages/subagent/subagent/src/index.ts))
 - `@deepseek-ai/dsh-subprocess-local` ([`packages/subprocess/subprocess-local/src/index.ts`](../packages/subprocess/subprocess-local/src/index.ts))
 - `@deepseek-ai/dsh-task-contract` — requires `agents` ([`packages/context/task-contract/src/index.ts`](../packages/context/task-contract/src/index.ts))
+- `@deepseek-ai/dsh-task-surface` — requires `sessionProjections` ([`packages/task-surface/task-surface/src/index.ts`](../packages/task-surface/task-surface/src/index.ts))
 - `@deepseek-ai/dsh-terminal` ([`packages/terminal/terminal/src/index.ts`](../packages/terminal/terminal/src/index.ts))
 - `@deepseek-ai/dsh-tool-ask-user` — requires `tools` · `userQuestions` ([`packages/interaction/tool-ask-user/src/index.ts`](../packages/interaction/tool-ask-user/src/index.ts))
 - `@deepseek-ai/dsh-tool-call-timeout-policy` — requires `tools` ([`packages/guard/timeout-policy/src/index.ts`](../packages/guard/timeout-policy/src/index.ts))

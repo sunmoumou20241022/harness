@@ -24,6 +24,11 @@ export const AssistantNodeView = memo(function AssistantNodeView({
     <AssistantMarkdown
       blocks={data.blocks}
       streaming={data.status === 'running'}
+      // The activity feed owns every think step while the turn runs — even
+      // steps that already settled mid-turn — so the transcript keeps a
+      // single copy of each phase. Turn close (incl. abort) hands the
+      // records back as expandable Think rows.
+      hideThink={turn?.status === 'open'}
       interrupted={data.status === 'interrupted'}
       renderMessageImages={renderMessageImages}
       mentions={mentions}

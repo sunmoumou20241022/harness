@@ -1,0 +1,17 @@
+{
+  "name": "dsh-minisearch-mcp",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Opt-in stdio MCP adapter that exposes a local felladrin/MiniSearch instance (Docker, http://localhost:7860) to DSH as web_search/read_pages tools. Spawns with plain `node`; the only dependency is hash-wasm (pure WebAssembly, no native build).",
+  "main": "minisearch-mcp.mjs",
+  "scripts": {
+    "self-test": "node minisearch-mcp.mjs --self-test"
+  },
+  "dependencies": {
+    "hash-wasm": "^4.12.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

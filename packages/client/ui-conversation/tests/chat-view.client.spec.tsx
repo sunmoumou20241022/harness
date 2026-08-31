@@ -646,6 +646,8 @@ describe('ChatView', () => {
     // turn runs; turn 2's narration stays chrome-free while its tool runs, so
     // the footer never appears and then moves.
     expect(view.getAllByRole('button', { name: '复制' })).toHaveLength(3)
+    // The narration stays visible exactly once: the transcript streams it and
+    // the activity feed never quotes narration text.
     expect(view.getByText('mid-turn text')).toBeTruthy()
     // turn/end lands: the same node becomes the settled answer and takes the seat.
     act(() => { h.set({ running: false, runningCalls: [], turnEnds: new Map([[1, 3], [2, 6]]) }) })
@@ -875,7 +877,41 @@ describe('ChatView', () => {
     const view = render(<h.ChatView {...h.props} />)
     expect(view.getByTestId('tool-seat-r1')).toBeTruthy()
     expect(h.toolOwners[0]?.block).toMatchObject({ callId: 'r1', argsRaw: '{"command":"cmd-r1"}' })
-    expect(view.getByRole('status').textContent).toBe('Deep diving...')
+    // The turn status derives its label from the live node data: a running
+    // tool-call node surfaces as the localized "Running <name>…" header.
+    const status = view.getByRole('status')
+    expect(within(status).getByText('执行 bash…')).toBeTruthy()
+    // The step feed names the same call with its family verb and args summary.
+    expect(within(status).getByText('执行命令')).toBeTruthy()
+    expect(within(status).getByText('cmd-r1')).toBeTruthy()
+  })
+
+  it('survives the running flip that once broke hook order and blanked the view', () => {
+    // Regression: deriving the activity label with a hook inside the
+    // conditional TurnStatus JSX made the component render a different hook
+    // count the moment a turn started, so React threw "Rendered more hooks
+    // than during the previous render" and the whole chat view unmounted.
+    const h = makeHarness({ nodes: [user(1, 'q')] })
+    const view = render(<h.ChatView {...h.props} />)
+    // Idle: no status row, and the activity-label memo already ran.
+    expect(view.queryByRole('status')).toBeNull()
+    // The user replies: running flips true, the status mounts, and the hook
+    // count must be identical across the transition.
+    act(() => {
+      h.set({ running: true, partial: { turn: 1, step: 1, blocks: [{ kind: 'reasoning', text: 'hmm' }] } })
+    })
+    const status = view.getByRole('status')
+    expect(within(status).getByText('思考中…')).toBeTruthy()
+    // The live think step streams its tail in the feed.
+    expect(within(status).getByText('hmm')).toBeTruthy()
+    // Streaming text replaces the reasoning tail: the label follows live.
+    act(() => {
+      h.set({ partial: { turn: 1, step: 1, blocks: [{ kind: 'reasoning', text: 'hmm' }, { kind: 'text', text: 'answer' }] } })
+    })
+    expect(within(view.getByRole('status')).getByText('回复中…')).toBeTruthy()
+    // Turn settles: the status unmounts again without a hook mismatch.
+    act(() => { h.set({ running: false, partial: null }) })
+    expect(view.queryByRole('status')).toBeNull()
   })
 
   it('keeps the Tool renderer mounted when a running call settles into log order', () => {
@@ -933,9 +969,10 @@ describe('ChatView', () => {
       nodes: [trigger], turnTimings: new Map([[1, { startTime }]]), running: true,
     })
     const view = render(<h.ChatView {...h.props} />)
-    // Freshly mounted (as after a reload) yet already past the 15s gate.
+    // Freshly mounted (as after a reload) yet already past the 15s gate. With
+    // no running assistant-step or tool node, the label falls back to Working.
     const status = view.getByRole('status')
-    expect(status.textContent).toMatch(/^Deep diving\.\.\.2分0\d秒$/)
+    expect(status.textContent).toMatch(/^处理中…2分0\d秒$/)
     expect(status.querySelector('[aria-hidden="true"]')).not.toBeNull()
     act(() => {
       h.set({ queue: [{
@@ -947,7 +984,7 @@ describe('ChatView', () => {
         text: 'also',
       }] })
     })
-    expect(status.textContent).toMatch(/^Deep diving\.\.\.2分0\d秒$/)
+    expect(status.textContent).toMatch(/^处理中…2分0\d秒$/)
   })
 
   it('hands each ordered root call to the keyed business-node slot', () => {

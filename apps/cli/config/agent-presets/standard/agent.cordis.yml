@@ -80,8 +80,12 @@
 # `skill-filesystem` contributes local-root discovery for agents on this preset, and
 # `tool-skill` gives them the catalog and loader; the merged catalog also
 # carries whatever the deployment registered globally (repository plugins).
+# The skill EDITOR is a process-global service owned by the host composition's
+# own mount; a preset row publishing it would fail the mount, so it is off here.
 - id: skill-filesystem
   name: '@deepseek-ai/dsh-skill-filesystem'
+  config:
+    editor: false
 
 - id: tool-skill
   name: '@deepseek-ai/dsh-tool-skill'
@@ -143,6 +147,10 @@
   config:
     - id: compaction-basic
       name: '@deepseek-ai/dsh-compaction-basic'
+      config:
+        protectedSourceKinds:
+          - memory-store
+          - task-anchor
 
     - id: command-compact
       name: '@deepseek-ai/dsh-command-compact'
@@ -242,6 +250,17 @@
   name: '@deepseek-ai/dsh-tool-todo'
   config:
     allowParallelInProgress: true
+
+# Working-memory layers: a three-tier memory store (memory_write / memory_search
+# tools with a step-boundary index header) and the step anchor that re-injects
+# the current goal and todo progress before every model step. Both register
+# into the host `tools` registry and provide nothing, so they need no realm —
+# same treatment as tool-todo above.
+- id: memory-store
+  name: '@deepseek-ai/dsh-memory-store'
+
+- id: task-anchor
+  name: '@deepseek-ai/dsh-task-anchor'
 
 # The `web` service and its search provider stay in the host composition; only
 # the model-facing tool is per-session.

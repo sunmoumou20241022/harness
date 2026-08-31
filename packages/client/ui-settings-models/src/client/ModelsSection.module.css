@@ -679,3 +679,39 @@ select.input {
   font-size: 13px;
   overflow-wrap: anywhere;
 }
+
+/* The custom reasoning-levels editor: one row per thinking level, spanning
+   the whole advanced grid rather than competing with the capacity cells. */
+.reasoningLevels {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  grid-column: 1 / -1;
+}
+
+.reasoningHint {
+  margin: 0;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.reasoningLevel {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.reasoningOffer {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  font-family: var(--ds-font-family-code, monospace);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.reasoningLevel .input {
+  max-width: 240px;
+}

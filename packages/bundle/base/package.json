@@ -116,7 +116,9 @@
     "@deepseek-ai/dsh-web-search-deepseek": "workspace:^",
     "@deepseek-ai/dsh-workflow-worker-thread": "workspace:^",
     "@deepseek-ai/dsh-agent-instructions": "workspace:^",
-    "@deepseek-ai/dsh-task-contract": "workspace:^"
+    "@deepseek-ai/dsh-task-contract": "workspace:^",
+    "@deepseek-ai/dsh-memory-store": "workspace:^",
+    "@deepseek-ai/dsh-task-anchor": "workspace:^"
   },
   "peerDependencies": {
     "@deepseek-ai/dsh-invariants": "workspace:^",

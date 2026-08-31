@@ -31,7 +31,7 @@ describe('tails', () => {
           { kind: 'tool-call', callId: 'c', name: 'bash', argsRaw: '{}' },
           { kind: 'other', block: { type: 'mystery' } },
         ]}
-        streaming
+        streaming={false}
         renderMessageImages={renderMessageImages}
       />,
     )

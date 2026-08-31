@@ -103,6 +103,26 @@ describe('the shipped shell composition (real bundle layers)', () => {
 describe('shipped agent presets gate both shell tools by platform', () => {
   const presetRoot = resolve(fileURLToPath(new URL('../package.json', import.meta.url)), '..', 'config', 'agent-presets')
 
+  it.each(['standard', 'code', 'cordis'])('preset %s protects its working-memory context from compaction', (preset) => {
+    const entries: unknown = yaml.load(
+      readFileSync(join(presetRoot, preset, 'agent.cordis.yml'), 'utf8'),
+      { schema: entryListSchema },
+    )
+    if (!Array.isArray(entries)) throw new TypeError(`preset ${preset} must parse to an entry array`)
+    const compactionGroup = entries.find((entry): entry is Record<string, unknown> => (
+      typeof entry === 'object' && entry !== null && (entry as Record<string, unknown>).id === 'compaction'
+    ))
+    if (compactionGroup === undefined) throw new TypeError(`preset ${preset} must mount compaction`)
+    const rows = compactionGroup.config
+    if (!Array.isArray(rows)) throw new TypeError(`preset ${preset} compaction must carry a row list`)
+    const backend = rows.find((entry): entry is Record<string, unknown> => (
+      typeof entry === 'object' && entry !== null && (entry as Record<string, unknown>).id === 'compaction-basic'
+    ))
+    expect(backend?.config).toMatchObject({
+      protectedSourceKinds: ['memory-store', 'task-anchor'],
+    })
+  })
+
   it.each(['standard', 'code', 'cordis'])('preset %s gates its shell tool rows by platform', (preset) => {
     const entries: unknown = yaml.load(
       readFileSync(join(presetRoot, preset, 'agent.cordis.yml'), 'utf8'),

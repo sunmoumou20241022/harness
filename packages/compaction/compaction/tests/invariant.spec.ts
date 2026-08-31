@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import SessionStore, { Session, SessionId } from '@deepseek-ai/dsh-session'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { CompactionId, compactCheckpointSource } from '@deepseek-ai/dsh-compaction'
 import * as CompactionInvariant from '@deepseek-ai/dsh-compaction/invariant'
 import { CommandId } from '@deepseek-ai/dsh-commands/brand'
@@ -387,5 +387,166 @@ describe('compaction invariants', () => {
     const session = ctx.sessions.create()
     startTurn(session)
     expect(() => { action(session) }).toThrow(message)
+  })
+})
+
+describe('compaction summary preservation records', () => {
+  it('accepts a summary recording preserved user messages inside the shadowed span', async () => {
+    const ctx = await setup()
+    const session = ctx.sessions.create()
+    startTurn(session)
+    const first = session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'first protected instruction' }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    const second = session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'second protected instruction' }],
+      source: { kind: 'plugin', plugin: 'memory-store' },
+    }), { surfaceOp: 'append' })
+    session.append('compaction/start', { compactionId: TEST_COMPACTION_ID, turn: 1 })
+    session.append('compaction/summary', summary({
+      shadowedRange: { start: first.seq, end: second.seq },
+      shadowedSeqs: [first.seq, second.seq],
+      protectedUserMessageSeqs: [first.seq, second.seq],
+      protectedTokenCount: 5,
+    }))
+    session.append('compaction/end', { compactionId: TEST_COMPACTION_ID, turn: 1 })
+  })
+
+  it('accepts inherited preservation through a shadowed checkpoint', async () => {
+    const ctx = await setup()
+    const session = ctx.sessions.create()
+    const first = session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'first protected instruction' }],
+      source: { kind: 'plugin', plugin: 'memory-store' },
+    }), { surfaceOp: 'append' })
+    const second = session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'second protected instruction' }],
+      source: { kind: 'plugin', plugin: 'task-anchor' },
+    }), { surfaceOp: 'append' })
+    const firstAssistant = session.append('assistant/message', {
+      turn: 1,
+      step: 1,
+      message: createAssistantMessage({
+        content: [{ type: 'text', text: 'first answer' }],
+        source: { provider: 'mock', model: 'mock' },
+      }),
+    }, { surfaceOp: 'append', sourceEventSeqs: [] })
+    const firstStart = session.append('compaction/start', { compactionId: TEST_COMPACTION_ID, turn: null })
+    const firstSummary = session.append('compaction/summary', summary({
+      shadowedRange: { start: first.seq, end: firstAssistant.seq },
+      shadowedSeqs: [first.seq, second.seq, firstAssistant.seq],
+      protectedUserMessageSeqs: [first.seq, second.seq],
+      protectedTokenCount: 6,
+    }))
+    const firstCheckpoint = session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'first protected instruction\n\nsecond protected instruction\n\nfirst answer summarized' }],
+      source: compactCheckpointSource(TEST_COMPACTION_ID),
+    }), {
+      surfaceOp: { op: 'replace', start: first.seq, end: firstAssistant.seq },
+      sourceEventSeqs: [firstStart.seq, firstSummary.seq, first.seq, second.seq, firstAssistant.seq],
+    })
+    session.append('compaction/end', { compactionId: TEST_COMPACTION_ID, turn: null })
+    const third = session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'third protected instruction' }],
+      source: { kind: 'plugin', plugin: 'task-anchor' },
+    }), { surfaceOp: 'append' })
+    session.append('assistant/message', {
+      turn: 2,
+      step: 1,
+      message: createAssistantMessage({
+        content: [{ type: 'text', text: 'second answer' }],
+        source: { provider: 'mock', model: 'mock' },
+      }),
+    }, { surfaceOp: 'append', sourceEventSeqs: [] })
+    const secondId = NEXT_COMPACTION_ID
+    const secondStart = session.append('compaction/start', { compactionId: secondId, turn: null })
+    const secondSummary = session.append('compaction/summary', summary({
+      compactionId: secondId,
+      shadowedRange: { start: firstCheckpoint.seq, end: third.seq + 1 },
+      shadowedSeqs: [firstCheckpoint.seq, third.seq, third.seq + 1],
+      protectedUserMessageSeqs: [first.seq, second.seq, third.seq],
+      protectedTokenCount: 9,
+    }))
+    session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'all three protected instructions\n\nsecond answer summarized' }],
+      source: compactCheckpointSource(secondId),
+    }), {
+      surfaceOp: { op: 'replace', start: firstCheckpoint.seq, end: third.seq + 1 },
+      sourceEventSeqs: [secondStart.seq, secondSummary.seq, firstCheckpoint.seq, third.seq, third.seq + 1],
+    })
+    session.append('compaction/end', { compactionId: secondId, turn: null })
+  })
+
+  it('rejects preservation that is not a current or inherited user-message leaf', async () => {
+    const ctx = await setup()
+    const session = ctx.sessions.create()
+    const user = session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'user' }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    const assistant = session.append('assistant/message', {
+      turn: 1,
+      step: 1,
+      message: createAssistantMessage({
+        content: [{ type: 'text', text: 'assistant' }],
+        source: { provider: 'mock', model: 'mock' },
+      }),
+    }, { surfaceOp: 'append', sourceEventSeqs: [] })
+    startTurn(session)
+    session.append('compaction/start', { compactionId: TEST_COMPACTION_ID, turn: 1 })
+    expect(() => session.append('compaction/summary', summary({
+      shadowedRange: { start: user.seq, end: assistant.seq },
+      shadowedSeqs: [user.seq, assistant.seq],
+      protectedUserMessageSeqs: [assistant.seq],
+    }))).toThrow('not a user-message leaf reachable from the shadowed surface')
+  })
+
+  it('rejects malformed preservation records', async () => {
+    const ctx = await setup()
+    const session = ctx.sessions.create()
+    startTurn(session)
+    const first = session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'first' }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    const second = session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'second' }],
+      source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    const assistant = session.append('assistant/message', {
+      turn: 1,
+      step: 1,
+      message: createAssistantMessage({
+        content: [{ type: 'text', text: 'assistant' }],
+        source: { provider: 'mock', model: 'mock' },
+      }),
+    }, { surfaceOp: 'append', sourceEventSeqs: [] })
+    session.append('compaction/start', { compactionId: TEST_COMPACTION_ID, turn: 1 })
+    // Shadowed seqs are the two user messages followed by the assistant node.
+    const shadowed = {
+      shadowedRange: { start: first.seq, end: assistant.seq },
+      shadowedSeqs: [first.seq, second.seq, assistant.seq],
+    }
+    expect(() => session.append('compaction/summary', summary({
+      ...shadowed,
+      protectedUserMessageSeqs: [first.seq, 9],
+    }))).toThrow('not a user-message leaf reachable from the shadowed surface')
+    expect(() => session.append('compaction/summary', summary({
+      ...shadowed,
+      protectedUserMessageSeqs: [first.seq, first.seq],
+    }))).toThrow('repeated')
+    expect(() => session.append('compaction/summary', summary({
+      ...shadowed,
+      protectedUserMessageSeqs: [],
+    }))).toThrow('non-empty array')
+    expect(() => session.append('compaction/summary', summary({
+      ...shadowed,
+      protectedUserMessageSeqs: [2.5],
+    }))).toThrow('non-negative safe integers')
+    expect(() => session.append('compaction/summary', summary({
+      ...shadowed,
+      protectedTokenCount: -1,
+    }))).toThrow('non-negative safe integer')
   })
 })

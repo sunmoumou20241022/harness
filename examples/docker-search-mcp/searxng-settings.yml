@@ -1,0 +1,31 @@
+# SearXNG instance settings for the DSH Docker search example.
+#
+# setup.command copies this shape into ~/.dsh/searxng/settings.yml (with a
+# generated secret_key) and mounts it into the dsh-searxng container. The two
+# non-negotiables for the MCP bridge:
+#
+#   1. `search.formats` MUST include `json` — without it SearXNG answers the
+#      bridge's `format=json` queries with 403.
+#   2. `server.limiter: false` — the bridge is one client from one address;
+#      the bot limiter would throttle its bursts.
+#
+# `use_default_settings: true` inherits the upstream engine set. Engines the
+# machine cannot reach (e.g. Google/DuckDuckGo without a proxy) simply report
+# unresponsive and results still arrive from the reachable ones. To pin a
+# smaller set instead, replace it with an explicit engines section, e.g.:
+#
+#   engines:
+#     - name: bing
+#       disabled: false
+#     - name: baidu
+#       disabled: false
+#     - name: mojeek
+#       disabled: false
+use_default_settings: true
+server:
+  secret_key: 'replace-me-setup-command-generates-one'
+  limiter: false
+search:
+  formats:
+    - html
+    - json

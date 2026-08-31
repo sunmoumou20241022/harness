@@ -11,6 +11,7 @@ import {
   CompactionId,
   ManualCompactionError,
   compactCheckpointSource,
+  isCompactCheckpointSource,
   toolPairingBalancedAfter,
   toolPairingBalancedBefore,
 } from '@deepseek-ai/dsh-compaction'
@@ -24,9 +25,20 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { frameSummary } from './summarizer.ts'
 import type { SummarizationInput, SummaryResult } from './summarizer.ts'
 
-interface RegionDependencies {
+/**
+ * Collaborators required to select, summarize, and price one compaction region.
+ * The optional protection predicate is shared by range selection and checkpoint
+ * framing so protected messages cannot be summarized accidentally.
+ */
+export interface RegionDependencies {
   readonly meter: TokenMeter
   summarize(input: SummarizationInput, agent: Agent, signal?: AbortSignal): Promise<SummaryResult>
+  /**
+   * Whether one surface event is whitelisted from summarization. Defaults to
+   * {@link isCompactionProtected} (genuine human user messages); the engine
+   * widens it with its configured `protectedSourceKinds`.
+   */
+  isProtected?(event: SessionEvent): boolean
 }
 
 /** One validated inclusive span of current surface positions. */
@@ -38,11 +50,69 @@ interface SurfaceSelection {
   readonly shadowedSeqs: readonly number[]
 }
 
+/**
+ * The default compaction whitelist: a genuine human user message
+ * (`source.kind === 'user'`). Injected plugin context, tool results, and model
+ * messages are fair game for the summarizer, but the user's own words —
+ * prompts, corrections, standing directives — must survive compaction
+ * word-for-word. Deployments widen this predicate through
+ * `BasicCompactionConfig.protectedSourceKinds`; the predicate itself stays the
+ * single decision every protection site consults.
+ * @param event - current surface event being considered for compaction.
+ * @returns whether the event must survive every checkpoint verbatim.
+ */
+export function isCompactionProtected(event: SessionEvent): boolean {
+  return event.type === 'user/message' && event.data.source.kind === 'user'
+}
+
+/** Resolve a dependency set's protection predicate, defaulting to the user whitelist. */
+function protectionOf(dependencies: RegionDependencies): (event: SessionEvent) => boolean {
+  return dependencies.isProtected ?? isCompactionProtected
+}
+
+/** One whitelisted user message inside a compaction span, in surface order. */
+interface ProtectedUserMessage {
+  readonly seq: number
+  readonly message: UserMessage
+}
+
+/**
+ * The durable record of what one prior checkpoint preserved: the seqs of the
+ * original user messages carried verbatim and their estimated token price.
+ */
+interface CheckpointPreservation {
+  readonly protectedUserMessageSeqs: readonly number[]
+  readonly protectedTokenCount: number
+}
+
+/**
+ * Read a checkpoint surface event's preservation record from its producing
+ * `compaction/summary` event (the second cited source seq). Checkpoints
+ * written before this whitelist existed record nothing and preserve nothing.
+ */
+function checkpointPreservation(
+  events: readonly SessionEvent[],
+  checkpoint: SessionEvent<'user/message'>,
+): CheckpointPreservation | undefined {
+  const summarySeq = checkpoint.sourceEventSeqs?.[1]
+  if (summarySeq === undefined) return undefined
+  const summaryEvent = events[summarySeq]
+  if (summaryEvent === undefined || summaryEvent.type !== 'compaction/summary') return undefined
+  const seqs = summaryEvent.data.protectedUserMessageSeqs
+  if (seqs === undefined) return undefined
+  return {
+    protectedUserMessageSeqs: seqs,
+    protectedTokenCount: summaryEvent.data.protectedTokenCount ?? 0,
+  }
+}
+
 /** A selection with its priced snapshot and the replay input built from it. */
 interface PreparedCompaction extends SurfaceSelection {
   readonly measurement: TokenMeasurement
   readonly selectedNodes: TokenMeasurement['nodes']
   readonly shadowedTokenCount: number
+  readonly protectedMessages: readonly ProtectedUserMessage[]
+  readonly protectedTokenCount: number
   readonly input: SummarizationInput
 }
 
@@ -93,12 +163,14 @@ interface TransactionFailure {
  * @param session - session supplying authoritative current surface positions.
  * @param measurement - unified pressure and surface measurement from the conversation meter.
  * @param retainTokens - minimum recent tail budget retained verbatim.
+ * @param isProtected - protection predicate; defaults to {@link isCompactionProtected}.
  * @returns the inclusive positional seq range to compact, or `null`.
  */
 export function selectCompactableRange(
   session: Session,
   measurement: TokenMeasurement,
   retainTokens: number,
+  isProtected: (event: SessionEvent) => boolean = isCompactionProtected,
 ): { start: number; end: number } | null {
   const pricedNodes = measurement.nodes
   if (pricedNodes.length === 0) return null
@@ -126,11 +198,53 @@ export function selectCompactableRange(
   }
   if (keepFromIdx === 0) return null
 
+  // A span is useful only when at least one part of it can be summarized.
+  // The actual framed-checkpoint size check remains authoritative after the
+  // summarizer returns; selection must not hardcode a tokenizer-specific
+  // savings threshold.
+  if (!spanIsShrinkable(session, pricedNodes, keepFromIdx, isProtected)) return null
+
   // oxlint-disable-next-line typescript/no-non-null-assertion
   const first = surfaceNodes[0]!
   // oxlint-disable-next-line typescript/no-non-null-assertion
   const cutoff = surfaceNodes[keepFromIdx - 1]!
   return { start: first, end: cutoff }
+}
+
+/**
+ * Whether the head span before `keepFromIdx` contains any non-protected
+ * material. Protected-only spans cannot produce a useful checkpoint; the
+ * summarizer's framed-token comparison decides whether all other spans are
+ * actually smaller.
+ */
+function spanIsShrinkable(
+  session: Session,
+  pricedNodes: TokenMeasurement['nodes'],
+  keepFromIdx: number,
+  isProtected: (event: SessionEvent) => boolean,
+): boolean {
+  const events = session.events
+  let shrinkableTokens = 0
+  for (let index = 0; index < keepFromIdx; index += 1) {
+    // oxlint-disable-next-line typescript/no-non-null-assertion
+    const node = pricedNodes[index]!
+    // oxlint-disable-next-line typescript/no-non-null-assertion
+    const event = events[node.seq]
+    if (event === undefined || event.type !== 'user/message') {
+      shrinkableTokens += node.tokens
+      continue
+    }
+    if (isProtected(event)) continue // protected in full
+    if (isCompactCheckpointSource(event.data.source)) {
+      // Only the summary part of a prior checkpoint may be re-summarized;
+      // its preserved content is protected through inheritance.
+      const preservation = checkpointPreservation(events, event)
+      shrinkableTokens += Math.max(0, node.tokens - (preservation?.protectedTokenCount ?? 0))
+      continue
+    }
+    shrinkableTokens += node.tokens
+  }
+  return shrinkableTokens > 0
 }
 
 /**
@@ -335,7 +449,7 @@ function validateSurfaceRegion(session: Session, start: number, end: number): Su
   return { start, end, startIdx, endIdx, shadowedSeqs: nodes.slice(startIdx, endIdx + 1) }
 }
 
-/** Snapshot pricing and replay input for a validated surface range. */
+/** Snapshot pricing, whitelisted user messages, and replay input for a validated surface range. */
 function prepareCompaction(
   dependencies: RegionDependencies,
   session: Session,
@@ -347,16 +461,79 @@ function prepareCompaction(
     || selectedNodes.some((node, index) => node.seq !== selection.shadowedSeqs[index])) {
     throw new SurfaceChangedError('compaction: selected surface changed before summarization began')
   }
+  const protectedMessages = collectProtectedMessages(
+    session,
+    selection.shadowedSeqs,
+    protectionOf(dependencies),
+  )
+  const protectedTokenCount = protectedMessages.reduce(
+    (total, { message }) => total + dependencies.meter.estimateMessage(message),
+    0,
+  )
+  const shrinkableTokens = selectedNodes.reduce((total, node) => total + node.tokens, 0)
+    - protectedTokenCount
+  if (shrinkableTokens <= 0) {
+    throw new Error(
+      `compaction: the selected span holds no shrinkable tokens `
+      + `(whitelisted user messages account for the span); `
+      + 'there is nothing to summarize without losing the user\'s own words',
+    )
+  }
   return {
     ...selection,
     measurement,
     selectedNodes,
     shadowedTokenCount: selectedNodes.reduce((total, node) => total + node.tokens, 0),
+    protectedMessages,
+    protectedTokenCount,
     input: buildSummarizationInput(session, selection.shadowedSeqs),
   }
 }
 
-/** Run the summarizer and frame its replacement checkpoint. */
+/**
+ * Whitelisted messages among the shadowed seqs, in surface order. A shadowed
+ * prior checkpoint contributes the original messages IT preserved (read from
+ * its durable `compaction/summary` record), so verbatim preservation chains
+ * across generations of compaction instead of eroding into the summary.
+ */
+function collectProtectedMessages(
+  session: Session,
+  shadowedSeqs: readonly number[],
+  isProtected: (event: SessionEvent) => boolean,
+): ProtectedUserMessage[] {
+  const events = session.events
+  const protectedMessages: ProtectedUserMessage[] = []
+  const seen = new Set<number>()
+  const push = (seq: number, event: SessionEvent): void => {
+    // The type check also narrows `event.data` to UserMessage for the record.
+    if (event.type !== 'user/message') return
+    if (!isProtected(event)) return
+    if (seen.has(seq)) return
+    seen.add(seq)
+    protectedMessages.push({ seq, message: event.data })
+  }
+  for (const seq of shadowedSeqs) {
+    // Shadowed seqs are current surface seqs, so each is a valid log index.
+    const event = events[seq]
+    if (event === undefined) continue
+    if (event.type !== 'user/message') continue
+    if (isProtected(event)) {
+      push(seq, event)
+      continue
+    }
+    if (isCompactCheckpointSource(event.data.source)) {
+      const preservation = checkpointPreservation(events, event)
+      if (preservation === undefined) continue
+      for (const protectedSeq of preservation.protectedUserMessageSeqs) {
+        const original = events[protectedSeq]
+        if (original !== undefined) push(protectedSeq, original)
+      }
+    }
+  }
+  return protectedMessages
+}
+
+/** Run the summarizer and frame its replacement checkpoint (plus verbatim protected user messages). */
 async function summarizeCompaction(
   dependencies: RegionDependencies,
   prepared: PreparedCompaction,
@@ -367,13 +544,24 @@ async function summarizeCompaction(
 ): Promise<SummarizedCompaction> {
   const summaryResult = await dependencies.summarize(prepared.input, agent, signal)
   const checkpointMessage = createUserMessage({
-    content: frameSummary(summaryResult.summary),
+    content: frameSummary(
+      summaryResult.summary,
+      prepared.protectedMessages.map(({ message }) => message),
+    ),
     source: compactCheckpointSource(compactionId, sourceCommandId),
   })
+  // The estimate prices the whole checkpoint — summary AND the verbatim
+  // protected user messages it carries — so the shrink check fails closed
+  // whenever preserved content alone would eat the savings.
   const framedSummaryTokenCount = dependencies.meter.estimateMessage(checkpointMessage)
   if (framedSummaryTokenCount >= prepared.shadowedTokenCount) {
     throw new Error(
-      `summary is not smaller than the shadowed content (${framedSummaryTokenCount} estimated framed tokens >= ${prepared.shadowedTokenCount})`,
+      `summary is not smaller than the shadowed content (${framedSummaryTokenCount} estimated framed tokens `
+      + `>= ${prepared.shadowedTokenCount}`
+      + (prepared.protectedMessages.length > 0
+        ? `; includes ${prepared.protectedMessages.length} preserved user messages carried verbatim`
+        : '')
+      + ')',
     )
   }
   return {
@@ -434,6 +622,7 @@ function commitCompactionBody(
     end,
     shadowedSeqs,
     shadowedTokenCount,
+    protectedMessages,
     summary,
     provider,
     model,
@@ -454,6 +643,12 @@ function commitCompactionBody(
     shadowedRange: { start, end },
     shadowedSeqs: [...shadowedSeqs],
     shadowedTokenCount,
+    ...protectedMessages.length > 0
+      ? {
+        protectedUserMessageSeqs: protectedMessages.map(({ seq }) => seq),
+        protectedTokenCount: summarized.protectedTokenCount,
+      }
+      : {},
     provider,
     model,
     ...maxTokens === undefined ? {} : { maxTokens },
@@ -474,6 +669,9 @@ function commitCompactionBody(
     shadowedRange: { start, end },
     shadowedSeqs: [...shadowedSeqs],
     shadowedTokenCount,
+    ...protectedMessages.length > 0
+      ? { protectedUserMessageCount: protectedMessages.length }
+      : {},
   }
 }
 

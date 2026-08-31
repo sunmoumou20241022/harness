@@ -199,6 +199,22 @@
       "@deepseek-ai/dsh-client-ui-cordis/invariant": ["./packages/extensions/ui-cordis/src/invariant.ts"],
       "@deepseek-ai/dsh-client-test-runtime": ["./packages/test-support/client-runtime/src"],
       "@deepseek-ai/dsh-client-test-runtime/invariant": ["./packages/test-support/client-runtime/src/invariant.ts"],
+      // Test-support packages never ride the dsh-* wildcard below: a wildcard
+      // candidate that happens to exist under packages/test-support/ (its
+      // client-runtime directory) would shadow the exact
+      // dsh-client-runtime row under first-existing-file matchers, so every
+      // test-support import goes through these per-package rows.
+      "@deepseek-ai/dsh-acp-snapshot": ["./packages/test-support/acp-snapshot/src"],
+      "@deepseek-ai/dsh-acp-snapshot/*": ["./packages/test-support/acp-snapshot/src/*"],
+      "@deepseek-ai/dsh-agent-loop-testkit": ["./packages/test-support/agent-loop-testkit/src"],
+      "@deepseek-ai/dsh-agent-loop-testkit/*": ["./packages/test-support/agent-loop-testkit/src/*"],
+      "@deepseek-ai/dsh-client-test-runtime/*": ["./packages/test-support/client-runtime/src/*"],
+      "@deepseek-ai/dsh-llm-mock-server": ["./packages/test-support/llm-mock-server/src"],
+      "@deepseek-ai/dsh-llm-mock-server/*": ["./packages/test-support/llm-mock-server/src/*"],
+      "@deepseek-ai/dsh-llm-replay": ["./packages/test-support/llm-replay/src"],
+      "@deepseek-ai/dsh-llm-replay/*": ["./packages/test-support/llm-replay/src/*"],
+      "@deepseek-ai/dsh-loader-smoke": ["./packages/test-support/loader-smoke/src"],
+      "@deepseek-ai/dsh-loader-smoke/*": ["./packages/test-support/loader-smoke/src/*"],
       "@deepseek-ai/dsh-client-ui-layout": ["./packages/client/ui-layout/src"],
       "@deepseek-ai/dsh-client-ui-sidebar": ["./packages/client/ui-sidebar/src"],
       "@deepseek-ai/dsh-client-ui-brand-official": ["./packages/client/ui-brand-official/src"],
@@ -221,6 +237,8 @@
       "@deepseek-ai/dsh-client-ui-plan": ["./packages/client/ui-plan/src"],
       "@deepseek-ai/dsh-client-ui-user-questions": ["./packages/client/ui-user-questions/src"],
       "@deepseek-ai/dsh-client-ui-trajectory": ["./packages/client/ui-trajectory/src"],
+      "@deepseek-ai/dsh-client-ui-task-surface": ["./packages/client/ui-task-surface/src"],
+      "@deepseek-ai/dsh-client-ui-directory-picker-browse": ["./packages/client/ui-directory-picker-browse/src"],
       "@deepseek-ai/dsh-client-ui-workspace": ["./packages/client/ui-workspace/src"],
       "@deepseek-ai/dsh-client-ui-theme": ["./packages/client/ui-theme/src"],
       "@deepseek-ai/dsh-client-ui-settings": ["./packages/client/ui-settings/src"],
@@ -287,7 +305,6 @@
         "./packages/util/*/src",
         "./packages/mcp/*/src",
         "./packages/identity/*/src",
-        "./packages/test-support/*/src",
         "./packages/host/*/src",
         "./packages/client/*/src"
       ]

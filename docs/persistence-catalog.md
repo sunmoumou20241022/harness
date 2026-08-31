@@ -296,7 +296,7 @@ Source: [`packages/interaction/commands/src/types.ts:96`](../packages/interactio
 'compaction/end': { compactionId: CompactionId; sourceCommandId?: CommandId; turn: number | null; error?: string }
 ```
 
-Source: [`packages/compaction/compaction/src/types.ts:71`](../packages/compaction/compaction/src/types.ts)
+Source: [`packages/compaction/compaction/src/types.ts:82`](../packages/compaction/compaction/src/types.ts)
 
 <a id="compactionprune--log-only"></a>
 
@@ -322,7 +322,7 @@ Source: [`packages/compaction/compaction/src/types.ts:71`](../packages/compactio
 }
 ```
 
-Source: [`packages/compaction/compaction/src/types.ts:81`](../packages/compaction/compaction/src/types.ts)
+Source: [`packages/compaction/compaction/src/types.ts:92`](../packages/compaction/compaction/src/types.ts)
 
 <a id="compactionstart--log-only"></a>
 
@@ -360,6 +360,17 @@ Source: [`packages/compaction/compaction/src/types.ts:23`](../packages/compactio
   shadowedRange: { start: number; end: number }
   shadowedSeqs: number[]
   shadowedTokenCount: number
+  /**
+   * Original user-message seqs whose content the checkpoint carries verbatim,
+   * in preservation order. A directly protected message is a current
+   * `shadowedSeqs` node; an inherited message is a raw-log leaf named by a
+   * shadowed prior checkpoint's producing summary, so this list is not
+   * necessarily a subset of the current `shadowedSeqs`. Absent when the
+   * replacement carries no protected message.
+   */
+  protectedUserMessageSeqs?: number[]
+  /** Estimated token price of the preserved content, recorded so a later compaction can price the checkpoint's shrinkable remainder without re-measuring. */
+  protectedTokenCount?: number
   /** The provider route that wrote the summary. */
   provider: string
   /**
@@ -497,6 +508,23 @@ Source: [`packages/llm/llm-retry/src/types.ts:9`](../packages/llm/llm-retry/src/
 ```
 
 Source: [`packages/llm/llm-retry/src/types.ts:11`](../packages/llm/llm-retry/src/types.ts)
+
+### `memory/*`
+
+<a id="memorywrite--log-only"></a>
+
+#### `memory/write` — log-only
+
+```ts persistence-catalog
+/**
+ * One memory entry recorded by the agent. Log-only UI state; latest writes
+ * fold into the `memories` projection. Session-tier entries are cleared on
+ * `turn/start`; project and global entries persist.
+ */
+'memory/write': MemoryWritePayload
+```
+
+Source: [`packages/context/memory-store/src/types.ts:79`](../packages/context/memory-store/src/types.ts)
 
 ### `permission/*`
 
@@ -722,6 +750,19 @@ Source: [`packages/subagent/subagent/src/descriptor.ts:37`](../packages/subagent
 ```
 
 Source: [`packages/context/task-contract/src/domain.ts:15`](../packages/context/task-contract/src/domain.ts)
+
+### `task-surface/*`
+
+<a id="task-surfacedismissed--log-only"></a>
+
+#### `task-surface/dismissed` — log-only
+
+```ts persistence-catalog
+/** Closes one active Task Surface without admitting a user turn. */
+'task-surface/dismissed': TaskSurfaceDismissedEventData
+```
+
+Source: [`packages/task-surface/task-surface/src/types.ts:250`](../packages/task-surface/task-surface/src/types.ts)
 
 ### `team/*`
 
